@@ -284,7 +284,7 @@ fn init_faction_tokens(config: &ScenarioConfig, rng: &mut RngState) -> FactionTo
 ///
 /// Uses a copy of the setup RNG so the rest of the seeded setup is unaffected.
 fn create_artifact_deck(rng: &RngState) -> Vec<CardId> {
-    let mut artifact_rng = rng.clone();
+    let mut artifact_rng = *rng;
     let mut deck: Vec<CardId> = mk_data::cards::ARTIFACT_IDS
         .iter()
         .map(|&id| CardId::from(id))
@@ -452,7 +452,6 @@ pub fn create_solo_game_with_scenario(
             unit_deck,
             elite_unit_deck,
             artifact_deck: create_artifact_deck(&rng),
-            ..GameDecks::default()
         },
 
         city_level: scenario_config.default_city_level,
@@ -648,7 +647,6 @@ pub fn create_multiplayer_game(
             unit_deck,
             elite_unit_deck,
             artifact_deck: create_artifact_deck(&rng),
-            ..GameDecks::default()
         },
 
         city_level: scenario_config.default_city_level,
