@@ -280,6 +280,19 @@ fn init_faction_tokens(config: &ScenarioConfig, rng: &mut RngState) -> FactionTo
 }
 
 /// Spell IDs the scenario removes from the Spell deck before shuffling.
+/// Shuffle every artifact into the artifact deck.
+///
+/// Uses a copy of the setup RNG so the rest of the seeded setup is unaffected.
+fn create_artifact_deck(rng: &RngState) -> Vec<CardId> {
+    let mut artifact_rng = rng.clone();
+    let mut deck: Vec<CardId> = mk_data::cards::ARTIFACT_IDS
+        .iter()
+        .map(|&id| CardId::from(id))
+        .collect();
+    artifact_rng.shuffle(&mut deck);
+    deck
+}
+
 fn scenario_excluded_spells(config: &ScenarioConfig) -> &'static [&'static str] {
     if config.remove_competitive_spells {
         &mk_data::offers::COMPETITIVE_SPELL_IDS
@@ -438,6 +451,7 @@ pub fn create_solo_game_with_scenario(
             spell_deck,
             unit_deck,
             elite_unit_deck,
+            artifact_deck: create_artifact_deck(&rng),
             ..GameDecks::default()
         },
 
@@ -633,6 +647,7 @@ pub fn create_multiplayer_game(
             spell_deck,
             unit_deck,
             elite_unit_deck,
+            artifact_deck: create_artifact_deck(&rng),
             ..GameDecks::default()
         },
 
@@ -970,6 +985,20 @@ mod tests {
         SCENARIO_FULL_CONQUEST_2P,
     };
     use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_THE_RIGHT_MOMENT};
+
+    #[test]
+    fn artifact_deck_holds_every_artifact_once() {
+        let solo = create_solo_game(42, Hero::Arythea);
+        let multiplayer = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+
+        for state in [solo, multiplayer] {
+            let mut ids: Vec<&str> = state.decks.artifact_deck.iter().map(|c| c.as_str()).collect();
+            ids.sort_unstable();
+            let mut expected = mk_data::cards::ARTIFACT_IDS.to_vec();
+            expected.sort_unstable();
+            assert_eq!(ids, expected);
+        }
+    }
 
     #[test]
     fn solo_game_creates_valid_state() {

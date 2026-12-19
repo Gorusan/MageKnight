@@ -382,12 +382,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             None,
         );
         queue.drain(&mut state, 0);
-        assert_eq!(state.players[0].combat_accumulator.attack.ranged, 4);
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
         assert_eq!(
             state.players[0]
                 .combat_accumulator
                 .attack
-                .ranged_elements
+                .normal_elements
                 .fire,
             4
         );
@@ -828,49 +828,14 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(state.players[0].pure_mana.is_empty());
     }
 
-    #[test]
-    fn mana_radiance_skips_without_crystals() {
-        let mut state = test_state();
+    /// Cast Mana Radiance and pick the first color (Red) or a later one by index.
+    fn cast_mana_radiance(state: &mut GameState, choice_index: usize) {
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::ManaMeltdown { powered: true }, None);
-
-        let result = queue.drain(&mut state, 0);
-
-        assert!(matches!(result, DrainResult::Complete));
-        assert!(state.players[0].hand.is_empty());
-        assert_eq!(state.players[0].crystals, Crystals::default());
-    }
-
-    #[test]
-    fn mana_radiance_auto_resolves_the_only_color_with_crystals() {
-        let mut state = test_state();
-        state.players[0].crystals.red = 3;
-        let mut queue = EffectQueue::new();
-        queue.push(CardEffect::ManaMeltdown { powered: true }, None);
-
-        let result = queue.drain(&mut state, 0);
-
-        assert!(matches!(result, DrainResult::Complete));
-        assert_eq!(state.players[0].hand.len(), 3);
-        assert_eq!(state.players[0].crystals.red, 3);
-        assert_eq!(state.players[0].crystals.blue, 0);
-        assert_eq!(state.players[0].crystals.green, 0);
-        assert_eq!(state.players[0].crystals.white, 0);
-    }
-
-    #[test]
-    fn mana_radiance_choice_applies_to_the_selected_color() {
-        let mut state = test_state();
-        state.players[0].crystals.blue = 1;
-        state.players[0].crystals.green = 3;
-        let mut queue = EffectQueue::new();
-        queue.push(CardEffect::ManaMeltdown { powered: true }, None);
-
-        let result = queue.drain(&mut state, 0);
-        let DrainResult::NeedsChoice { options, resolution, .. } = result else {
-            panic!("Expected a choice between blue and green crystals");
+        let DrainResult::NeedsChoice { options, resolution, .. } = queue.drain(state, 0) else {
+            panic!("Expected a color choice");
         };
-        assert_eq!(options.len(), 2);
+        assert_eq!(options.len(), ALL_BASIC_MANA_COLORS.len());
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -880,14 +845,101 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             movement_bonus_applied: false,
             resolution,
         }));
+        resolve_pending_choice(state, 0, choice_index).unwrap();
+    }
 
-        resolve_pending_choice(&mut state, 0, 1).unwrap();
+    fn color_index(color: BasicManaColor) -> usize {
+        ALL_BASIC_MANA_COLORS.iter().position(|&c| c == color).unwrap()
+    }
 
-        assert_eq!(state.players[0].hand.len(), 3);
-        assert_eq!(state.players[0].crystals.blue, 1);
-        assert_eq!(state.players[0].crystals.green, 3);
-        assert_eq!(state.players[0].crystals.red, 0);
-        assert_eq!(state.players[0].crystals.white, 0);
+    #[test]
+    fn mana_radiance_allows_a_color_without_crystals() {
+        let mut state = test_state();
+
+        cast_mana_radiance(&mut state, color_index(BasicManaColor::White));
+
+        assert!(state.players[0].hand.is_empty());
+        assert_eq!(state.players[0].crystals.white, 2);
+    }
+
+    #[test]
+    fn mana_radiance_wounds_every_player_per_crystal() {
+        let mut state = test_state();
+        state.players[0].crystals.blue = 1;
+        let mut opponent = state.players[0].clone();
+        opponent.id = PlayerId::from("p2");
+        opponent.crystals.blue = 3;
+        state.players.push(opponent);
+
+        cast_mana_radiance(&mut state, color_index(BasicManaColor::Blue));
+
+        assert_eq!(state.players[0].hand.len(), 1);
+        assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
+        assert_eq!(state.players[0].crystals.blue, 3);
+        assert_eq!(state.players[1].hand.len(), 3);
+        assert_eq!(state.players[1].crystals.blue, 3);
+    }
+
+    #[test]
+    fn mana_meltdown_takes_one_crystal_or_wounds_each_opponent() {
+        let mut state = test_state();
+        let mut rich = state.players[0].clone();
+        rich.id = PlayerId::from("p2");
+        rich.crystals.green = 2;
+        let mut poor = state.players[0].clone();
+        poor.id = PlayerId::from("p3");
+        state.players.push(rich);
+        state.players.push(poor);
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::ManaMeltdown { powered: false }, None);
+
+        queue.drain(&mut state, 0);
+
+        assert_eq!(state.players[0].crystals.green, 1);
+        assert_eq!(state.players[1].crystals.green, 1);
+        assert!(state.players[1].hand.is_empty());
+        assert_eq!(state.players[2].hand.len(), 1);
+    }
+
+    #[test]
+    fn cure_heals_hand_and_units_then_draws_and_readies() {
+        let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::Cure { amount: 2 }, None);
+
+        queue.drain(&mut state, 0);
+
+        assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
+        assert_eq!(state.players[0].healing_points, 1, "the rest can heal a unit");
+        assert!(state.players[0].flags.contains(PlayerFlags::CURE_ACTIVE));
+    }
+
+    #[test]
+    fn concentration_boost_leaves_healing_and_draws_alone() {
+        const BONUS: u32 = 2;
+        let effect = CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainMove { amount: 1 },
+                CardEffect::GainHealing { amount: 1 },
+                CardEffect::DrawCards { count: 1 },
+            ],
+        };
+
+        let boosted = utils::boost_effect(&effect, BONUS);
+
+        let CardEffect::Compound { effects } = boosted else {
+            panic!("expected a compound effect");
+        };
+        assert!(matches!(
+            effects.as_slice(),
+            [
+                CardEffect::GainMove { amount: 3 },
+                CardEffect::GainHealing { amount: 1 },
+                CardEffect::DrawCards { count: 1 },
+            ]
+        ));
     }
 
     #[test]
@@ -3737,7 +3789,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
-    fn mana_claim_sustained_adds_modifier_and_immediate_token() {
+    fn mana_claim_sustained_adds_modifier_for_later_turns() {
         let mut state = test_state();
         state.source.dice = vec![make_source_die("d0", ManaColor::Green)];
         let mut queue = EffectQueue::new();
@@ -3745,9 +3797,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let _result = queue.drain(&mut state, 0);
         // Mode choice pending; resolve with index 1 = sustained
         resolve_pending_choice(&mut state, 0, 1).unwrap();
-        // Should have 1 immediate token
-        assert_eq!(state.players[0].pure_mana.len(), 1);
-        assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Green);
+        // The tokens start with the next turn
+        assert!(state.players[0].pure_mana.is_empty());
         // Should have ManaClaimSustained modifier
         assert!(state.active_modifiers.iter().any(|m| matches!(
             &m.effect,
@@ -6593,7 +6644,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn mysterious_box_reveals_artifact_and_offers_choices() {
         let mut state = test_state();
         // Put ruby_ring in artifact offer
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck.insert(0, CardId::from(CARD_RUBY_RING));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         let result = queue.drain(&mut state, 0);
@@ -6611,7 +6662,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert_eq!(box_state.revealed_artifact_id.as_str(), CARD_RUBY_RING);
         assert!(matches!(box_state.used_as, MysteriousBoxUsage::Unused));
         // Artifact should have been removed from offer
-        assert!(state.offers.artifacts.is_empty());
+        assert!(state.decks.artifact_deck.is_empty());
     }
 
     /// Helper: drain queue and convert NeedsChoice to pending (like card_play does).
@@ -6640,7 +6691,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn mysterious_box_basic_choice_grants_fame_and_effect() {
         let mut state = test_state();
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck.insert(0, CardId::from(CARD_RUBY_RING));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         drain_and_set_pending(&mut queue, &mut state, 0);
@@ -6659,7 +6710,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn mysterious_box_powered_choice_sets_powered_usage() {
         let mut state = test_state();
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck.insert(0, CardId::from(CARD_RUBY_RING));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         drain_and_set_pending(&mut queue, &mut state, 0);
@@ -6678,7 +6729,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn mysterious_box_skip_choice_no_fame() {
         let mut state = test_state();
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck.insert(0, CardId::from(CARD_RUBY_RING));
         let initial_fame = state.players[0].fame;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
@@ -6694,7 +6745,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // No fame gained
         assert_eq!(state.players[0].fame, initial_fame);
         // Artifact removed from offer (revealed), held in mysterious_box_state for end-of-turn return
-        assert!(state.offers.artifacts.is_empty());
+        assert!(state.decks.artifact_deck.is_empty());
         assert_eq!(box_state.revealed_artifact_id.as_str(), CARD_RUBY_RING);
     }
 
@@ -6867,7 +6918,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
         // MysteriousBox: need artifacts in offer
         assert!(!is_resolvable(&state, 0, &CardEffect::MysteriousBox));
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck.insert(0, CardId::from(CARD_RUBY_RING));
         assert!(is_resolvable(&state, 0, &CardEffect::MysteriousBox));
     }
 

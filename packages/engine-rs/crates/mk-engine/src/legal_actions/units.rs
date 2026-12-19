@@ -182,8 +182,8 @@ pub(crate) fn phase_allows_ability(ability: &UnitAbility, phase: CombatPhase, is
             true
         }
         UnitAbility::CoordinatedFire { .. } => {
-            // Grants ranged attack — only in RangedSiege phase
-            phase == CombatPhase::RangedSiege
+            // Grants ranged attack, usable like any other ranged attack
+            phase == CombatPhase::RangedSiege || phase == CombatPhase::Attack
         }
         UnitAbility::AltemMagesColdFire { .. } => {
             // ColdFire attack or block — all combat phases

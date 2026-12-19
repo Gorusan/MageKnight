@@ -534,16 +534,15 @@ pub(super) fn enumerate_banner_fear(
 
     for banner in &eligible_units {
         for enemy in &combat.enemies {
-            if enemy.is_defeated || !combat_resolution::is_targetable_by_player_effects(enemy) {
+            if enemy.is_defeated
+                || enemy.is_summoner_hidden
+                || !combat_resolution::is_targetable_by_player_effects(enemy)
+            {
                 continue;
             }
 
-            // Filter by cooperative assault assignments
-            if !crate::cooperative_assault::is_enemy_assigned_to_player(
-                &combat.enemy_assignments,
-                player_id,
-                enemy.instance_id.as_str(),
-            ) {
+            // Filter by cooperative assault assignments (summoned enemies follow their summoner)
+            if !combat_resolution::player_faces_enemy(combat, player_id, enemy) {
                 continue;
             }
 

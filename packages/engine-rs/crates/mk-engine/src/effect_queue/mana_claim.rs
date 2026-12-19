@@ -160,6 +160,7 @@ fn execute_mana_claim_mode(
     choice_index: usize,
 ) -> bool {
     let player_id = state.players[player_idx].id.clone();
+    let curse_owner_id = player_id.clone();
 
     let Some(index) = state.source.dice.iter().position(|die| {
         die.id == *die_id
@@ -201,20 +202,28 @@ fn execute_mana_claim_mode(
                     claimed_die_id: die_id.clone(),
                 },
             );
-
-            // Also grant 1 immediate token (sustained starts producing this turn)
-            let mana_color = ManaColor::from(color);
-            state.players[player_idx].pure_mana.push(ManaToken {
-                color: mana_color,
-                source: ManaTokenSource::Die,
-                cannot_power_spells: false,
-            });
         }
         _ => {} // Invalid index, ignore
     }
 
-    // with_curse: In solo mode, the curse part is a no-op (no other players).
-    // In multiplayer it would apply ManaCurse modifiers to other players.
-    let _ = with_curse;
+    // The curse only concerns other players, so it does nothing in a solo game.
+    if with_curse && state.players.len() > 1 {
+        crate::modifiers::push_modifier(
+            state,
+            player_idx,
+            "mana_curse",
+            ModifierSource::Card {
+                card_id: CardId::from(CARD_MANA_CLAIM),
+                player_id: curse_owner_id,
+            },
+            ModifierDuration::Round,
+            ModifierScope::OtherPlayers,
+            ModifierEffect::ManaCurse {
+                color,
+                claimed_die_id: die_id.clone(),
+                wounded_player_ids_this_turn: Vec::new(),
+            },
+        );
+    }
     true
 }

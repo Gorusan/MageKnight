@@ -265,7 +265,6 @@ pub(crate) fn consume_specific_mana_source_with(
             {
                 player.pure_mana.remove(idx);
             }
-            source.color
         }
         ManaSourceType::Crystal => {
             if let Some(basic) = to_basic_mana_color(source.color) {
@@ -286,15 +285,15 @@ pub(crate) fn consume_specific_mana_source_with(
                     }
                 }
             }
-            source.color
         }
         ManaSourceType::Die => {
             if let Some(die_id) = &source.die_id {
                 crate::mana::spend_source_die(state, player_idx, die_id);
             }
-            source.color
         }
     }
+    crate::mana::apply_mana_curse(state, player_idx, source.color);
+    source.color
 }
 
 // =============================================================================

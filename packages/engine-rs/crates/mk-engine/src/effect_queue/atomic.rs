@@ -171,18 +171,37 @@ pub(crate) fn remove_wounds_from_hand(
     healed
 }
 
-/// Draw 1 card per healed wound for direct (non-effect-queue) healing paths when
-/// powered Golden Grail (`GoldenGrailDrawOnHeal`) is active.
-pub(crate) fn apply_golden_grail_draw_on_heal_direct(
+/// Record that a unit was healed this turn, readying it when Cure is active.
+pub(crate) fn record_unit_healed(player: &mut PlayerState, unit_idx: usize) {
+    let cure_active = player.flags.contains(PlayerFlags::CURE_ACTIVE);
+    let unit = &mut player.units[unit_idx];
+    if cure_active {
+        unit.state = UnitState::Ready;
+    }
+    let instance_id = unit.instance_id.clone();
+    if !player.units_healed_this_turn.contains(&instance_id) {
+        player.units_healed_this_turn.push(instance_id);
+    }
+}
+
+/// Cards drawn for each Wound healed from hand: one each for powered Golden Grail and Cure.
+fn cards_per_hand_wound_healed(state: &GameState, player_idx: usize) -> u32 {
+    let player = &state.players[player_idx];
+    u32::from(has_golden_grail_draw_on_heal(&state.active_modifiers, &player.id))
+        + u32::from(player.flags.contains(PlayerFlags::CURE_ACTIVE))
+}
+
+/// Draw cards for healed wounds on direct (non-effect-queue) healing paths when
+/// powered Golden Grail (`GoldenGrailDrawOnHeal`) or Cure is active.
+pub(crate) fn apply_draw_on_heal_direct(
     state: &mut GameState,
     player_idx: usize,
     healed: u32,
     mut undo_stack: Option<&mut UndoStack>,
 ) {
-    if healed > 0
-        && has_golden_grail_draw_on_heal(&state.active_modifiers, &state.players[player_idx].id)
-    {
-        apply_draw_cards(state, player_idx, healed, &mut undo_stack);
+    let count = healed * cards_per_hand_wound_healed(state, player_idx);
+    if count > 0 {
+        apply_draw_cards(state, player_idx, count, &mut undo_stack);
     }
 }
 
@@ -197,9 +216,10 @@ pub(super) fn apply_gain_healing(state: &mut GameState, player_idx: usize, amoun
             state.players[player_idx].fame += fame_bonus;
         }
 
-        // GoldenGrailDrawOnHeal: draw 1 card per wound healed
-        if has_golden_grail_draw_on_heal(&state.active_modifiers, &state.players[player_idx].id) {
-            return ResolveResult::Decomposed(vec![CardEffect::DrawCards { count: healed }]);
+        // Golden Grail / Cure: draw cards per wound healed
+        let count = healed * cards_per_hand_wound_healed(state, player_idx);
+        if count > 0 {
+            return ResolveResult::Decomposed(vec![CardEffect::DrawCards { count }]);
         }
     }
 
@@ -322,6 +342,12 @@ pub(crate) fn add_wounds_to_hand(player: &mut PlayerState, count: u32) {
     );
 }
 
+/// Add wounds from an effect to the hand and count them as received this turn.
+pub(crate) fn receive_wounds_in_hand(player: &mut PlayerState, count: u32) {
+    add_wounds_to_hand(player, count);
+    player.wounds_received_this_turn.hand += count;
+}
+
 pub(super) fn apply_take_wound(state: &mut GameState, player_idx: usize) -> ResolveResult {
     let player = &mut state.players[player_idx];
     // Check for wound immunity (Mist Form powered)
@@ -329,7 +355,7 @@ pub(super) fn apply_take_wound(state: &mut GameState, player_idx: usize) -> Reso
         player.flags.remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
         return ResolveResult::Applied; // Wound blocked
     }
-    add_wounds_to_hand(player, 1);
+    receive_wounds_in_hand(player, 1);
     ResolveResult::Applied
 }
 
@@ -428,10 +454,7 @@ pub(super) fn apply_heal_unit(state: &mut GameState, player_idx: usize, max_leve
         |unit_idx| {
             let player = &mut state.players[player_idx];
             if player.units[unit_idx].heal_one_wound() {
-                let iid = player.units[unit_idx].instance_id.clone();
-                if !player.units_healed_this_turn.contains(&iid) {
-                    player.units_healed_this_turn.push(iid);
-                }
+                record_unit_healed(player, unit_idx);
             }
             ResolveResult::Applied
         },

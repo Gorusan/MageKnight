@@ -295,7 +295,7 @@ pub(super) fn apply_card_boost(state: &mut GameState, player_idx: usize, bonus: 
                         card_id.as_str(),
                         &def.powered_effect,
                     );
-                    scale_effect(&effect, bonus)
+                    boost_effect(&effect, bonus)
                 })
                 .unwrap_or(CardEffect::Noop)
         },
@@ -544,5 +544,6 @@ pub(super) fn apply_attack_with_defeat_bonus(
             .push(DeferredPending::AttackDefeatFame(trackers));
     }
 
-    ResolveResult::Applied
+    // May still need a choice (Bow of Starsdawn attack transformation).
+    attack_result
 }

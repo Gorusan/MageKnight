@@ -63,7 +63,6 @@ pub(super) fn enumerate_moves(
         || player
             .flags
             .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-        || player.move_points == 0
         || must_slow_recover(player)
     {
         return;
@@ -75,11 +74,14 @@ pub(super) fn enumerate_moves(
     let space_bending = is_rule_active(state, player_idx, RuleOverride::SpaceBendingAdjacency);
 
     if space_bending {
-        // SpaceBendingAdjacency: can move to any passable hex on the map.
+        // SpaceBendingAdjacency: hexes up to 2 spaces away count as adjacent.
         for hex_state in state.map.hexes.values() {
             let coord = hex_state.coord;
-            if coord == pos || is_pvp_keep_blocked(state, player_idx, coord) {
-                continue; // Can't move to current position or PvP-blocked Keep
+            if coord == pos
+                || pos.distance(coord) > crate::movement::SPACE_BENDING_MOVE_DISTANCE
+                || is_pvp_keep_blocked(state, player_idx, coord)
+            {
+                continue; // Current position, out of reach, or PvP-blocked Keep
             }
             let entry = evaluate_move_step(state, player_idx, pos, coord);
             if entry.block_reason.is_some() {

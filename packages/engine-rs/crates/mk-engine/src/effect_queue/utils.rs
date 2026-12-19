@@ -165,24 +165,14 @@ pub(crate) fn consume_blue_lake_mana(state: &mut GameState, player_idx: usize) -
     crate::mana::consume_mana_cost(state, player_idx, ManaColor::Blue)
 }
 
-pub(super) fn increment_crystal(c: &mut Crystals, color: BasicManaColor) {
-    let slot = match color {
-        BasicManaColor::Red => &mut c.red,
-        BasicManaColor::Blue => &mut c.blue,
-        BasicManaColor::Green => &mut c.green,
-        BasicManaColor::White => &mut c.white,
-    };
-    *slot += 1;
-}
-
 /// Replenish the spell offer from the deck. Returns true if a new spell was revealed.
 pub fn replenish_spell_offer(state: &mut GameState) -> bool {
-    if let Some(card_id) = state.decks.spell_deck.pop() {
-        state.offers.spells.push(card_id);
-        true
-    } else {
-        false
+    if state.decks.spell_deck.is_empty() {
+        return false;
     }
+    let card_id = state.decks.spell_deck.remove(0);
+    state.offers.spells.insert(0, card_id);
+    true
 }
 
 pub(crate) fn gain_crystal_color(state: &mut GameState, player_idx: usize, color: BasicManaColor) {
@@ -249,6 +239,45 @@ pub(super) fn resume_continuation(
         super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
         undo,
     );
+}
+
+/// Concentration / Will Focus: the bonus only raises Move, Influence, Block and Attack.
+pub(super) fn boost_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
+    let boost = |effect: &CardEffect| boost_effect(effect, bonus);
+    match effect {
+        CardEffect::GainHealing { .. }
+        | CardEffect::GainMana { .. }
+        | CardEffect::DrawCards { .. }
+        | CardEffect::GainFame { .. }
+        | CardEffect::ChangeReputation { .. } => effect.clone(),
+        CardEffect::Compound { effects } => CardEffect::Compound {
+            effects: effects.iter().map(boost).collect(),
+        },
+        CardEffect::Choice { options } => CardEffect::Choice {
+            options: options.iter().map(boost).collect(),
+        },
+        CardEffect::Conditional {
+            condition,
+            then_effect,
+            else_effect,
+        } => CardEffect::Conditional {
+            condition: condition.clone(),
+            then_effect: Box::new(boost(then_effect)),
+            else_effect: else_effect.as_deref().map(|e| Box::new(boost(e))),
+        },
+        CardEffect::Scaling {
+            factor,
+            base_effect,
+            bonus_per_count,
+            maximum,
+        } => CardEffect::Scaling {
+            factor: factor.clone(),
+            base_effect: Box::new(boost(base_effect)),
+            bonus_per_count: *bonus_per_count,
+            maximum: *maximum,
+        },
+        other => scale_effect(other, bonus),
+    }
 }
 
 /// Create a scaled copy of an effect with bonus added to its amount.

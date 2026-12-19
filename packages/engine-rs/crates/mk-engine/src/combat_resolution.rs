@@ -656,6 +656,8 @@ pub(crate) struct AttackEvaluation {
     pub defend: Vec<DefendAssignment>,
     pub resistances: Vec<ResistanceElement>,
     pub spent_attack: ElementalValues,
+    /// Ranged/Siege phase only: a fortified target means only Siege attack was used.
+    pub siege_only: bool,
 }
 
 /// Evaluate the same declared attack for the legal set, execution and projections.
@@ -737,7 +739,16 @@ pub(crate) fn evaluate_attack(
     let mut total_armor = 0;
     for (enemy, def) in &targets {
         if let Some(bonus) = combat.per_enemy_attack.get(enemy.instance_id.as_str()) {
-            available = add_elements(&available, &select_pool(bonus));
+            let bonus = if combat.phase == CombatPhase::Attack {
+                // Ranged and Siege bonuses count as ordinary attack in the Attack phase.
+                add_elements(
+                    &bonus.normal_elements,
+                    &add_elements(&bonus.ranged_elements, &bonus.siege_elements),
+                )
+            } else {
+                select_pool(bonus)
+            };
+            available = add_elements(&available, &bonus);
         }
         let target_resistances = def.resistances.iter().copied().filter(|&resist| {
             !modifiers.iter().any(|modifier| {
@@ -778,6 +789,7 @@ pub(crate) fn evaluate_attack(
         defend,
         resistances,
         spent_attack,
+        siege_only,
     })
 }
 

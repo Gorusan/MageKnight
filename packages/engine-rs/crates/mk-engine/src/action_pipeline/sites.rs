@@ -345,7 +345,7 @@ pub(super) fn apply_interact_site(
     player.influence_points -= plan.total_cost;
 
     let healed = crate::effect_queue::remove_wounds_from_hand(player, plan.healing, false);
-    crate::effect_queue::apply_golden_grail_draw_on_heal_direct(state, player_idx, healed, None);
+    crate::effect_queue::apply_draw_on_heal_direct(state, player_idx, healed, None);
 
     state.players[player_idx]
         .flags
@@ -374,9 +374,7 @@ pub(super) fn apply_heal_unit_at_site(
         player.healing_points -= plan.pool_used;
         player.influence_points -= plan.influence_cost;
         player.units[plan.unit_idx].heal_one_wound();
-        if !player.units_healed_this_turn.contains(unit_instance_id) {
-            player.units_healed_this_turn.push(unit_instance_id.clone());
-        }
+        crate::effect_queue::record_unit_healed(player, plan.unit_idx);
         player.flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
     }
 
@@ -434,9 +432,7 @@ pub(super) fn apply_spend_healing_on_unit(
         let player = &mut state.players[player_idx];
         player.healing_points -= needed_hp;
         player.units[unit_idx].heal_one_wound();
-        if !player.units_healed_this_turn.contains(unit_instance_id) {
-            player.units_healed_this_turn.push(unit_instance_id.clone());
-        }
+        crate::effect_queue::record_unit_healed(player, unit_idx);
     }
 
     // Hook: Golden Grail basic — fame for healing points spent from card pool
@@ -771,9 +767,6 @@ pub(super) fn apply_altar_tribute(
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
 
-    // Check for level-ups from fame gain
-    crate::end_turn::process_level_ups_pub(state, player_idx);
-
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
@@ -861,7 +854,11 @@ pub(super) fn apply_assign_banner(
         is_used_this_round: false,
     });
 
-    // Banner assignment is a free action — does NOT set HAS_TAKEN_ACTION
+    // Banner assignment is a free action (it does not set HAS_TAKEN_ACTION), but it
+    // still plays a card from hand, which meets the minimum turn requirement.
+    player
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -999,9 +996,8 @@ pub(super) fn apply_use_banner_fear(
         enemy.attacks_cancelled[attack_index] = true;
     }
 
-    // Grant +1 fame
+    // Grant +1 fame (level-ups wait for the end of the turn)
     state.players[player_idx].fame += 1;
-    crate::end_turn::process_level_ups_pub(state, player_idx);
 
     crate::skills::skills_complex::mark_dueling_unit_involvement(
         state,
@@ -1171,10 +1167,9 @@ pub(super) fn apply_add_elite_to_offer(
     // Deduct influence
     state.players[player_idx].influence_points -= cost;
 
-    // Pop from unit deck and add to unit offer
-    if let Some(unit_id) = state.decks.unit_deck.pop() {
-        state.offers.units.push(unit_id);
-    }
+    // Reveal the top Elite unit (validated non-empty above)
+    let elite_unit = state.decks.elite_unit_deck.remove(0);
+    state.offers.units.push(elite_unit);
 
     // Free action — does NOT set HAS_TAKEN_ACTION_THIS_TURN
 
@@ -1271,12 +1266,6 @@ pub(super) fn apply_select_reward(
                 &mut state.players[player_idx],
                 inst_id,
             );
-
-            // Replenish unit offer from deck
-            if !state.decks.unit_deck.is_empty() {
-                let new_offer_unit = state.decks.unit_deck.remove(0);
-                state.offers.units.push(new_offer_unit);
-            }
         }
         _ => {
             return Err(ApplyError::InternalError(format!(
@@ -1686,12 +1675,6 @@ pub(super) fn apply_disband_unit_for_reward(
     let inst_id = new_unit.instance_id.clone();
     state.players[player_idx].units.push(new_unit);
     crate::commerce::maybe_bind_overflow_to_bonds_slot(&mut state.players[player_idx], inst_id);
-
-    // Replenish unit offer from deck
-    if !state.decks.unit_deck.is_empty() {
-        let new_offer_unit = state.decks.unit_deck.remove(0);
-        state.offers.units.push(new_offer_unit);
-    }
 
     // Promote next reward
     promote_site_reward(state, player_idx);

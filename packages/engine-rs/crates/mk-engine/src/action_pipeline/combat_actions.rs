@@ -1,12 +1,14 @@
 //! Combat handlers: block, attack, damage assignment, burning shield, auto-damage.
 
-use mk_data::cards::{CARD_SHIELD_BASH, CARD_WOUND};
+use mk_data::cards::{CARD_SHIELD_BASH, CARD_SOUL_HARVESTER, CARD_WOUND};
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_data::pile_helpers::TokenPileStore;
+use mk_types::effect::CardEffect;
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
 use mk_types::ids::{CardId, CombatInstanceId, EnemyId, PlayerId};
+use mk_types::pending::ContinuationEntry;
 use mk_types::state::*;
 
 use crate::combat_resolution;
@@ -404,9 +406,6 @@ pub(super) fn apply_resolve_attack(
                 settlement.non_summoned_count;
         }
         total_fame_gained = settlement.total_fame_gained;
-
-        // Hook: SoulHarvesterCrystalTracking — award crystals per defeated enemy
-        resolve_soul_harvester_crystals(state, player_idx, &settlement.defeated_summoned_flags);
     }
 
     // Mark used attack as assigned (consumed whether success or failure)
@@ -427,14 +426,10 @@ pub(super) fn apply_resolve_attack(
             &siege_avail,
         );
 
-        let ranged_avail = combat_resolution::subtract_elements(
-            &accumulator.attack.ranged_elements,
-            &accumulator.assigned_attack.ranged_elements,
-        );
-        accumulator.assigned_attack.ranged_elements = combat_resolution::add_elements(
-            &accumulator.assigned_attack.ranged_elements,
-            &ranged_avail,
-        );
+        // Ranged attack cannot count against a fortified target, so it stays unspent.
+        if !evaluation.siege_only {
+            accumulator.assigned_attack.ranged_elements = accumulator.attack.ranged_elements;
+        }
     } else {
         let assigned = match attack_type {
             CombatType::Melee => &mut accumulator.assigned_attack.normal_elements,
@@ -449,6 +444,11 @@ pub(super) fn apply_resolve_attack(
         for target_id in &targets {
             combat.per_enemy_attack.remove(target_id.as_str());
         }
+    }
+
+    // Last, because it may pause on the player's crystal choice
+    if result.success {
+        resolve_soul_harvester_crystals(state, player_idx, &target_indices, undo_stack);
     }
 
     let player_id = state.players[player_idx].id.clone();
@@ -1554,14 +1554,33 @@ pub(super) fn apply_assign_damage_to_unit(
 // Combat modifier hook helpers
 // =============================================================================
 
-/// Award crystals from SoulHarvesterCrystalTracking modifiers on enemy defeat.
+/// Crystal colors Soul Harvester allows for a defeated enemy: white always, plus one per resistance.
+fn soul_harvester_colors(enemy: &mk_types::state::CombatEnemy) -> Vec<BasicManaColor> {
+    let resistances = combat_resolution::enemy_definition(enemy)
+        .map(|def| def.resistances)
+        .unwrap_or_default();
+    let mut colors: Vec<BasicManaColor> = [
+        (ResistanceElement::Fire, BasicManaColor::Red),
+        (ResistanceElement::Ice, BasicManaColor::Blue),
+        (ResistanceElement::Physical, BasicManaColor::Green),
+    ]
+    .into_iter()
+    .filter(|(resistance, _)| resistances.contains(resistance))
+    .map(|(_, color)| color)
+    .collect();
+    colors.push(BasicManaColor::White);
+    colors
+}
+
+/// Award Soul Harvester crystals for `defeated_indices` (combat enemy indices).
 ///
-/// Auto-selects crystal color based on first available non-max color.
-/// Decrements the tracker limit.
+/// Summoned enemies do not count. The player picks each color among those the enemy allows; when
+/// the card covers fewer enemies than were defeated, one pick spans every defeated enemy's colors.
 pub(super) fn resolve_soul_harvester_crystals(
     state: &mut GameState,
     player_idx: usize,
-    defeated_summoned_flags: &[bool],
+    defeated_indices: &[usize],
+    undo_stack: &mut UndoStack,
 ) {
     use mk_types::modifier::ModifierEffect;
 
@@ -1575,46 +1594,76 @@ pub(super) fn resolve_soul_harvester_crystals(
 
     let Some(idx) = mod_idx else { return };
 
-    let (limit, _track_by_attack) = match &state.active_modifiers[idx].effect {
-        ModifierEffect::SoulHarvesterCrystalTracking { limit, track_by_attack } => (*limit, *track_by_attack),
-        _ => return,
+    let ModifierEffect::SoulHarvesterCrystalTracking { limit, .. } =
+        state.active_modifiers[idx].effect
+    else {
+        return;
     };
 
-    if limit == 0 {
-        return;
-    }
-
-    // Count eligible defeats (non-summoned only)
-    let eligible = defeated_summoned_flags.iter().filter(|&&s| !s).count() as u32;
-    let to_award = eligible.min(limit);
-
+    let Some(combat) = state.combat.as_ref() else { return };
+    let per_enemy: Vec<Vec<BasicManaColor>> = defeated_indices
+        .iter()
+        .map(|&enemy_idx| &combat.enemies[enemy_idx])
+        .filter(|enemy| !enemy.is_summoned())
+        .map(soul_harvester_colors)
+        .collect();
+    let to_award = (per_enemy.len() as u32).min(limit);
     if to_award == 0 {
         return;
     }
-
-    // Auto-select crystal colors (cycle through basic colors)
-    let colors = [BasicManaColor::Red, BasicManaColor::Blue, BasicManaColor::Green, BasicManaColor::White];
-    for _ in 0..to_award {
-        // Pick the first color that isn't at max
-        let player = &state.players[player_idx];
-        let crystal_color = colors.iter().find(|&&c| {
-            let count = match c {
-                BasicManaColor::Red => player.crystals.red,
-                BasicManaColor::Blue => player.crystals.blue,
-                BasicManaColor::Green => player.crystals.green,
-                BasicManaColor::White => player.crystals.white,
-            };
-            count < 3
-        }).copied();
-        if let Some(color) = crystal_color {
-            crate::mana::gain_crystal(&mut state.players[player_idx], color);
+    let picks: Vec<Vec<BasicManaColor>> = if (to_award as usize) < per_enemy.len() {
+        let mut pooled: Vec<BasicManaColor> = Vec::new();
+        for color in per_enemy.into_iter().flatten() {
+            if !pooled.contains(&color) {
+                pooled.push(color);
+            }
         }
-    }
+        vec![pooled; to_award as usize]
+    } else {
+        per_enemy
+    };
 
     // Decrement limit on the modifier
     let new_limit = limit.saturating_sub(to_award);
     if let ModifierEffect::SoulHarvesterCrystalTracking { ref mut limit, .. } = state.active_modifiers[idx].effect {
         *limit = new_limit;
     }
+
+    let source_card_id = Some(CardId::from(CARD_SOUL_HARVESTER));
+    let mut entries: Vec<ContinuationEntry> = picks
+        .into_iter()
+        .map(|colors| {
+            let mut options: Vec<CardEffect> = colors
+                .into_iter()
+                .map(|color| CardEffect::GainCrystal { color: Some(color) })
+                .collect();
+            let effect = if options.len() == 1 {
+                options.remove(0)
+            } else {
+                CardEffect::Choice { options }
+            };
+            ContinuationEntry {
+                effect,
+                source_card_id: source_card_id.clone(),
+            }
+        })
+        .collect();
+    let pending = &mut state.players[player_idx].pending;
+    if pending.active.is_some() {
+        crate::effect_queue::continuation::park_continuation(pending, entries);
+        return;
+    }
+    let first = entries.remove(0);
+    crate::effect_queue::continuation::run_effect(
+        state,
+        player_idx,
+        crate::effect_queue::QueuedEffect {
+            effect: first.effect,
+            source_card_id: first.source_card_id,
+        },
+        entries,
+        crate::effect_queue::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+        Some(undo_stack),
+    );
 }
 

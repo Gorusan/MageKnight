@@ -699,6 +699,7 @@ fn consume_scout_fame_bonus(
 
 /// Apply attack to accumulator, respecting `TransformAttacksColdFire` and
 /// `AddSiegeToAttacks` modifiers.
+/// In the Attack phase Ranged and Siege attacks count as ordinary attacks.
 pub(crate) fn apply_attack_with_modifiers(
     state: &mut GameState,
     player_idx: usize,
@@ -708,6 +709,11 @@ pub(crate) fn apply_attack_with_modifiers(
 ) {
     use mk_types::modifier::ModifierEffect;
     let player_id = &state.players[player_idx].id;
+    let in_attack_phase = state
+        .combat
+        .as_ref()
+        .is_some_and(|combat| combat.phase == CombatPhase::Attack);
+    let combat_type = if in_attack_phase { CombatType::Melee } else { combat_type };
 
     let has_coldfire_transform = crate::modifiers::modifiers_for(
         &state.active_modifiers,

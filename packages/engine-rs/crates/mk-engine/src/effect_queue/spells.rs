@@ -10,7 +10,6 @@ use mk_types::state::*;
 
 use super::{ResolveChoiceError, ResolveResult};
 use super::utils::*;
-use super::MAX_CRYSTALS_PER_COLOR;
 use crate::mana::crystal_count;
 use crate::undo::UndoStack;
 
@@ -37,10 +36,7 @@ pub(super) fn apply_energy_flow(state: &mut GameState, player_idx: usize, heal: 
             let player = &mut state.players[player_idx];
             player.units[unit_idx].state = UnitState::Ready;
             if heal && player.units[unit_idx].heal_one_wound() {
-                let iid = player.units[unit_idx].instance_id.clone();
-                if !player.units_healed_this_turn.contains(&iid) {
-                    player.units_healed_this_turn.push(iid);
-                }
+                super::record_unit_healed(player, unit_idx);
             }
             ResolveResult::Applied
         },
@@ -318,19 +314,25 @@ pub(super) fn execute_sacrifice_pair(
 // Cure / Disease resolvers
 // =============================================================================
 
-/// Cure: remove up to `amount` wounds from hand, draw 1 card per wound removed.
+/// Cure: Heal `amount`, draw a card per Wound healed from hand this turn and ready each Unit
+/// healed this turn. Healing already done counts, and so does healing later in the turn.
 pub(super) fn resolve_cure(
     state: &mut GameState,
     player_idx: usize,
     amount: u32,
     undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
-    let wounds_removed =
-        super::atomic::remove_hand_wounds(&mut state.players[player_idx].hand, amount);
-    if wounds_removed == 0 {
-        return ResolveResult::Skipped;
+    let player = &mut state.players[player_idx];
+    player.flags.insert(PlayerFlags::CURE_ACTIVE);
+    let healed_units = &player.units_healed_this_turn;
+    for unit in &mut player.units {
+        if healed_units.contains(&unit.instance_id) {
+            unit.state = UnitState::Ready;
+        }
     }
-    super::atomic::apply_draw_cards(state, player_idx, wounds_removed, undo)
+    let already_healed = player.wounds_healed_from_hand_this_turn;
+    super::atomic::apply_draw_cards(state, player_idx, already_healed, undo);
+    ResolveResult::Decomposed(vec![CardEffect::GainHealing { amount }])
 }
 
 /// Disease: for each fully-blocked enemy, set armor to 1 for rest of combat.
@@ -446,80 +448,68 @@ pub(super) fn resolve_select_combat_enemy(
 // Spell resolvers (Batch 3)
 // =============================================================================
 
-/// Mana Meltdown basic (solo): no opponents → skip.
-/// Mana Radiance powered (solo): choose color → take wounds = crystals of that color → gain 2 crystals.
+/// Mana Meltdown: each other player loses one random crystal, or takes a Wound if they have none;
+/// the caster may gain one of the lost crystals.
+/// Mana Radiance (powered): choose a color; every player takes a Wound per crystal of that color,
+/// then the caster gains two crystals of it.
 pub(super) fn apply_mana_meltdown(
     state: &mut GameState,
     player_idx: usize,
     powered: bool,
 ) -> ResolveResult {
-    if !powered {
-        // Basic (Mana Meltdown): steal 1 crystal of each color from each opponent
-        if state.players.len() <= 1 {
-            return ResolveResult::Skipped;
-        }
-        let mut gained = Crystals::default();
-        // Collect opponent indices (avoid borrowing state.players mutably during iteration)
-        let opponent_indices: Vec<usize> = (0..state.players.len())
-            .filter(|&i| i != player_idx)
+    if powered {
+        return resolve_eligible_noop_choice(
+            ALL_BASIC_MANA_COLORS.to_vec(),
+            |color| {
+                resolve_mana_radiance(state, player_idx, color);
+                ResolveResult::Applied
+            },
+            |available_colors| ChoiceResolution::ManaMeltdownColorSelect { available_colors },
+        );
+    }
+    if state.players.len() <= 1 {
+        return ResolveResult::Skipped;
+    }
+    let mut lost_colors: Vec<BasicManaColor> = Vec::new();
+    for opponent_idx in (0..state.players.len()).filter(|&idx| idx != player_idx) {
+        let crystals = state.players[opponent_idx].crystals;
+        let owned: Vec<BasicManaColor> = ALL_BASIC_MANA_COLORS
+            .iter()
+            .flat_map(|&color| {
+                std::iter::repeat_n(color, usize::from(crystal_count(&crystals, color)))
+            })
             .collect();
-        for &opp_idx in &opponent_indices {
-            let opp = &mut state.players[opp_idx];
-            for color in ALL_BASIC_MANA_COLORS {
-                if crystal_count(&opp.crystals, color) > 0 {
-                    decrement_crystal(&mut opp.crystals, color);
-                    increment_crystal(&mut gained, color);
-                }
-            }
+        let Some(pick) = state.rng.random_index(owned.len()) else {
+            super::receive_wounds_in_hand(&mut state.players[opponent_idx], 1);
+            continue;
+        };
+        let color = owned[pick];
+        decrement_crystal(&mut state.players[opponent_idx].crystals, color);
+        if !lost_colors.contains(&color) {
+            lost_colors.push(color);
         }
-        // Caster gains the stolen crystals (capped)
-        let caster = &mut state.players[player_idx];
-        for color in ALL_BASIC_MANA_COLORS {
-            for _ in 0..crystal_count(&gained, color) {
-                if crystal_count(&caster.crystals, color) < MAX_CRYSTALS_PER_COLOR {
-                    increment_crystal(&mut caster.crystals, color);
-                }
-            }
-        }
-        let any_gained = gained.red > 0 || gained.blue > 0 || gained.green > 0 || gained.white > 0;
-        return if any_gained { ResolveResult::Applied } else { ResolveResult::Skipped };
     }
-    // Powered (Mana Radiance): choose crystal color
-    let player = &state.players[player_idx];
-    let mut available_colors = Vec::new();
-    if player.crystals.red > 0 {
-        available_colors.push(BasicManaColor::Red);
-    }
-    if player.crystals.blue > 0 {
-        available_colors.push(BasicManaColor::Blue);
-    }
-    if player.crystals.green > 0 {
-        available_colors.push(BasicManaColor::Green);
-    }
-    if player.crystals.white > 0 {
-        available_colors.push(BasicManaColor::White);
+    if lost_colors.is_empty() {
+        return ResolveResult::Applied;
     }
     resolve_eligible_noop_choice(
-        available_colors,
+        lost_colors,
         |color| {
-            resolve_mana_radiance(state, player_idx, color);
+            gain_crystal_color(state, player_idx, color);
             ResolveResult::Applied
         },
-        |available_colors| ChoiceResolution::ManaMeltdownColorSelect { available_colors },
+        |eligible_colors| ChoiceResolution::MindReadColorSelect { eligible_colors },
     )
 }
 
-/// Execute Mana Radiance: take wounds = crystals of chosen color, gain 2 crystals of that color.
+/// Execute Mana Radiance for the chosen color.
 pub(super) fn resolve_mana_radiance(state: &mut GameState, player_idx: usize, color: BasicManaColor) {
-    let player = &mut state.players[player_idx];
-    let count = crystal_count(&player.crystals, color);
-    for _ in 0..count {
-        player.hand.push(CardId::from(CARD_WOUND));
+    for player in &mut state.players {
+        let wounds = u32::from(crystal_count(&player.crystals, color));
+        super::receive_wounds_in_hand(player, wounds);
     }
     for _ in 0..2 {
-        if crystal_count(&player.crystals, color) < MAX_CRYSTALS_PER_COLOR {
-            increment_crystal(&mut player.crystals, color);
-        }
+        gain_crystal_color(state, player_idx, color);
     }
 }
 
@@ -555,7 +545,6 @@ pub(super) fn apply_mind_read(
 pub(super) fn apply_free_recruit(
     state: &mut GameState,
     player_idx: usize,
-    undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     // Find eligible units (exclude restricted_from_free_recruit, check command limit)
     let player = &state.players[player_idx];
@@ -565,19 +554,18 @@ pub(super) fn apply_free_recruit(
     resolve_eligible_noop_choice(
         eligible_indices,
         |offer_index| {
-            execute_free_recruit(state, player_idx, offer_index, undo.as_deref_mut());
+            execute_free_recruit(state, player_idx, offer_index);
             ResolveResult::Applied
         },
         |eligible_unit_indices| ChoiceResolution::FreeRecruitTarget { eligible_unit_indices },
     )
 }
 
-/// Execute free recruit: add unit to player, remove from offer, replenish.
+/// Execute free recruit: add unit to player, remove from offer (refilled at round end).
 pub(super) fn execute_free_recruit(
     state: &mut GameState,
     player_idx: usize,
     offer_index: usize,
-    undo: Option<&mut UndoStack>,
 ) {
     let unit_id = state.offers.units.remove(offer_index);
     let unit_def = mk_data::units::get_unit(unit_id.as_str());
@@ -598,16 +586,6 @@ pub(super) fn execute_free_recruit(
         mana_token: None,
     });
     crate::commerce::maybe_bind_overflow_to_bonds_slot(&mut state.players[player_idx], inst_id);
-    state.players[player_idx]
-        .flags
-        .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
-    // Replenish offer from unit deck
-    if let Some(next_unit) = state.decks.unit_deck.pop() {
-        state.offers.units.push(next_unit);
-        if let Some(stack) = undo {
-            stack.set_checkpoint();
-        }
-    }
 }
 
 /// Find active, visible, non-arcane-immune enemies not yet targeted by Wings of Night.

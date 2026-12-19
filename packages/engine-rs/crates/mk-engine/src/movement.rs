@@ -785,14 +785,25 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
     from: HexCoord,
     to: HexCoord,
 ) -> bool {
+    reveal_garrisons(state, player_idx, Some(from), to)
+}
+
+/// Reveal the garrisons around the player's current hex (new tile explored, or a new Day began).
+pub(crate) fn reveal_garrisons_around_player(state: &mut GameState, player_idx: usize) -> bool {
+    match state.players[player_idx].position {
+        Some(position) => reveal_garrisons(state, player_idx, None, position),
+        None => false,
+    }
+}
+
+fn reveal_garrisons(
+    state: &mut GameState,
+    player_idx: usize,
+    from: Option<HexCoord>,
+    to: HexCoord,
+) -> bool {
     let is_day = state.time_of_day == TimeOfDay::Day;
     let mut revealed_any = false;
-
-    // At night, only cities reveal. If not day and no cities could reveal, skip entirely.
-    // (We still need to check individual hexes for city type at night.)
-    if !is_day {
-        // Continue — we'll filter per-hex below for cities only.
-    }
 
     let distance_2 = is_rule_active(
         state,
@@ -806,18 +817,15 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
         to.neighbors().to_vec()
     };
 
-    let from_set: Vec<(i32, i32)> = if distance_2 {
-        from.hexes_within_distance_2()
-            .iter()
-            .map(|c| (c.q, c.r))
-            .collect()
-    } else {
-        from.neighbors().iter().map(|c| (c.q, c.r)).collect()
+    let from_hexes: Vec<HexCoord> = match from {
+        Some(from) if distance_2 => from.hexes_within_distance_2(),
+        Some(from) => from.neighbors().to_vec(),
+        None => Vec::new(),
     };
 
     for neighbor in &to_hexes {
         // Skip hexes that were already within reveal distance before the move
-        if from_set.contains(&(neighbor.q, neighbor.r)) {
+        if from_hexes.contains(neighbor) {
             continue;
         }
 
@@ -855,6 +863,9 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
 // execute_move
 // =============================================================================
 
+/// Farthest hex a player can step to while Space Bending is active.
+pub(crate) const SPACE_BENDING_MOVE_DISTANCE: u32 = 2;
+
 /// Execute a MOVE action — move the player to an adjacent hex.
 ///
 /// Steps:
@@ -872,10 +883,17 @@ pub fn execute_move(
         .position
         .ok_or(MoveError::NoPosition)?;
 
-    // Must be adjacent (distance 1), unless SpaceBendingAdjacency is active.
-    if !is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::SpaceBendingAdjacency)
-        && from.distance(target) != 1
-    {
+    // Must be adjacent; Space Bending treats hexes up to 2 spaces away as adjacent.
+    let max_distance = if is_rule_active(
+        state,
+        player_idx,
+        mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
+    ) {
+        SPACE_BENDING_MOVE_DISTANCE
+    } else {
+        1
+    };
+    if !(1..=max_distance).contains(&from.distance(target)) {
         return Err(MoveError::NotAdjacent);
     }
 
@@ -1339,13 +1357,13 @@ pub(crate) fn execute_explore_with_rotation(
     }
 
     // Draw next tile from countryside deck (then core if empty)
-    let tile_id = if !state.map.tile_deck.countryside.is_empty() {
-        state.map.tile_deck.countryside.remove(0)
-    } else if !state.map.tile_deck.core.is_empty() {
-        state.map.tile_deck.core.remove(0)
+    let from_countryside = !state.map.tile_deck.countryside.is_empty();
+    let tile_deck = if from_countryside {
+        &state.map.tile_deck.countryside
     } else {
-        return Err(ExploreError::NoTilesAvailable);
+        &state.map.tile_deck.core
     };
+    let tile_id = *tile_deck.first().ok_or(ExploreError::NoTilesAvailable)?;
 
     let new_center = target_center;
 
@@ -1359,6 +1377,13 @@ pub(crate) fn execute_explore_with_rotation(
 
     // Get tile definition
     let tile_hexes = get_tile_hexes(tile_id).ok_or(ExploreError::UnknownTile)?;
+
+    // Every check passed: take the tile out of its deck
+    if from_countryside {
+        state.map.tile_deck.countryside.remove(0);
+    } else {
+        state.map.tile_deck.core.remove(0);
+    }
 
     // Place hexes on the map
     place_tile_on_map(&mut state.map, tile_id, new_center, tile_hexes, rotation);
@@ -1397,12 +1422,11 @@ pub(crate) fn execute_explore_with_rotation(
         }
     }
 
+    reveal_garrisons_around_player(state, player_idx);
+
     // Fame award for exploring (scenarioConfig.famePerTileExplored)
     let fame = state.scenario_config.fame_per_tile_explored;
-    if fame > 0 {
-        state.players[player_idx].fame += fame;
-        crate::end_turn::process_level_ups_pub(state, player_idx);
-    }
+    state.players[player_idx].fame += fame;
 
     // Scenario end trigger for city tiles
     if !state.scenario_end_triggered
@@ -2707,7 +2731,7 @@ pub(crate) mod tests {
     // ===========================================================================
 
     #[test]
-    fn space_bending_allows_distant_move() {
+    fn space_bending_reaches_two_spaces_but_not_three() {
         let mut state = setup_game_with_move_points(10);
         // Explore a tile to have distant hexes
         state.players[0].position = Some(HexCoord::new(1, -1));
@@ -2721,10 +2745,13 @@ pub(crate) mod tests {
             mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
         );
 
-        // Move to a distant hex on the new tile (e.g., center at (3,-2))
-        let result = execute_move(&mut state, 0, HexCoord::new(3, -2));
-        assert!(result.is_ok(), "SpaceBending should allow distant moves");
-        assert_eq!(state.players[0].position, Some(HexCoord::new(3, -2)));
+        assert!(matches!(
+            execute_move(&mut state, 0, HexCoord::new(3, -2)),
+            Err(MoveError::NotAdjacent)
+        ));
+
+        state.players[0].position = Some(HexCoord::new(1, -1));
+        assert!(execute_move(&mut state, 0, HexCoord::new(3, -2)).is_ok());
     }
 
     #[test]

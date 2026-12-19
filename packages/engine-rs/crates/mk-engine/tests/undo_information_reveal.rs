@@ -1,7 +1,7 @@
 //! Undo checkpoint tests for hidden-information reveals and RNG outcomes (#803).
 
 use mk_data::cards::{
-    CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_BURNING_SHIELD, CARD_CALL_TO_ARMS, CARD_CHILL,
+    CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_BURNING_SHIELD, CARD_CHILL,
     CARD_CURE, CARD_ENDLESS_GEM_POUCH, CARD_FIREBALL, CARD_HORN_OF_WRATH, CARD_MANA_STORM,
     CARD_MARCH, CARD_MEDITATION, CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_REFRESHING_WALK,
     CARD_RUBY_RING, CARD_RUSH_OF_ADRENALINE, CARD_SHIELD_BASH, CARD_SOUL_HARVESTER, CARD_SWIFTNESS,
@@ -16,7 +16,7 @@ use mk_data::skills::{
     SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_REGENERATE, SKILL_TOVAK_I_FEEL_NO_PAIN,
     SKILL_TOVAK_MOTIVATION, SKILL_WOLFHAWK_DUELING,
 };
-use mk_data::units::{UNIT_FORESTERS, UNIT_PEASANTS, UNIT_SCOUTS};
+use mk_data::units::{UNIT_PEASANTS, UNIT_SCOUTS};
 use mk_engine::{
     action_pipeline::apply_legal_action,
     combat::{build_combat_enemy, execute_enter_combat},
@@ -401,10 +401,10 @@ fn move_revealing_garrison_or_ruins_clears_undo_stack() {
 
 #[test]
 fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
-    // 1. Mysterious Box reveals top artifact from offers.artifacts
+    // 1. Mysterious Box reveals the top artifact of the deck
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    state.offers.artifacts = vec![CardId::from(CARD_RUBY_RING)];
+    state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -477,41 +477,6 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
     )
     .unwrap();
     assert_undo_blocked(&state, &undo, "Book of Wisdom AA offer deck replenish");
-
-    // 4. Call to Arms powered (FreeRecruit) replenishing unit offer from non-empty unit deck
-    let mut state = base_playing_state(Hero::Arythea);
-    state.time_of_day = TimeOfDay::Night;
-    state.players[0].hand = vec![CardId::from(CARD_CALL_TO_ARMS)];
-    state.players[0].command_tokens = 2;
-    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
-    state.decks.unit_deck = vec![UnitId::from(UNIT_FORESTERS)];
-    state.players[0].pure_mana = vec![
-        ManaToken {
-            color: ManaColor::White,
-            source: ManaTokenSource::Effect,
-            cannot_power_spells: false,
-        },
-        ManaToken {
-            color: ManaColor::Black,
-            source: ManaTokenSource::Effect,
-            cannot_power_spells: false,
-        },
-    ];
-    let mut undo = UndoStack::new();
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::PlayCardPowered {
-            hand_index: 0,
-            card_id: CardId::from(CARD_CALL_TO_ARMS),
-            mana_color: Some(BasicManaColor::White),
-        },
-        epoch,
-    )
-    .unwrap();
-    assert_undo_blocked(&state, &undo, "Call to Arms powered unit deck replenish");
 }
 
 #[test]
@@ -1677,7 +1642,7 @@ fn combat_side_effectful_triggers_restore_exact_state_on_undo() {
     assert!(!combat.used_defend.is_empty());
     assert!(!combat.defend_bonuses.is_empty());
     assert_eq!(state.players[0].fame, 3); // 2 base + 1 FamePerEnemyDefeated
-    assert_eq!(state.players[0].crystals.red, 1);
+    assert_eq!(state.players[0].crystals.white, 1);
     assert!(state.active_modifiers.iter().any(|m| matches!(
         m.effect,
         ModifierEffect::SoulHarvesterCrystalTracking { limit: 1, .. }

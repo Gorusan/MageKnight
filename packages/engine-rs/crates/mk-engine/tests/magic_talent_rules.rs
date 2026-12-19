@@ -598,7 +598,7 @@ fn magic_talent_basic_casts_powered_spell_at_night_and_blocks_in_day() {
     let owner = to_client_state(&night, &night.players[0].id);
     assert_eq!(
         owner.players[0].pending.as_ref().unwrap().options,
-        vec!["Cast fireball", "Cast fireball (powered)"]
+        vec!["Cast Fireball", "Cast Fireball (powered)"]
     );
 
     // Choose Powered (index 1): spends Red + Black, takes wound, gains Siege Fire 8, Fireball stays in offer.
@@ -1250,7 +1250,8 @@ fn magic_talent_basic_checks_post_payment_resolvability() {
     assert!(!sacrifice_payable.players[0].pending.has_active());
     assert_eq!(sacrifice_payable.players[0].crystals.red, 0);
     assert_eq!(sacrifice_payable.players[0].crystals.green, 0);
-    assert_eq!(sacrifice_payable.players[0].combat_accumulator.attack.siege, 4);
+    // Siege gained in the Attack phase counts as ordinary attack.
+    assert_eq!(sacrifice_payable.players[0].combat_accumulator.attack.normal, 4);
 }
 
 #[test]

@@ -15,6 +15,8 @@ use mk_data::cards::{CARD_MANA_STORM, CARD_MARCH};
 const DICE: [&str; 4] = ["die_a", "die_b", "die_c", "die_d"];
 fn setup(colors: &[ManaColor], powered: bool, capped: bool, seed: u32) -> GameState {
     let mut state = create_solo_game(seed, Hero::Arythea);
+    // The baselines predate the artifact deck, which these cards never touch.
+    state.decks.artifact_deck.clear();
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = [CARD_MANA_STORM, CARD_MARCH].into_iter().map(CardId::from).collect();
     state.source.dice = colors

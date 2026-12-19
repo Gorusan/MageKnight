@@ -1968,17 +1968,16 @@ fn shocktroops_coordinated_fire_adds_ranged_and_modifier() {
 }
 
 #[test]
-fn coordinated_fire_only_in_ranged_phase() {
+fn coordinated_fire_allowed_in_attack_phase() {
     let (mut state, undo) = setup_select_enemy_combat(UNIT_SHOCKTROOPS, "unit_st", &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    // CoordinatedFire (index 0) should NOT be available in Attack phase
     let action = legal.actions.iter().find(|a| matches!(a,
         LegalAction::ActivateUnit { unit_instance_id, ability_index: 0, .. }
         if unit_instance_id.as_str() == "unit_st"
     ));
-    assert!(action.is_none(), "CoordinatedFire should NOT be available in Attack phase");
+    assert!(action.is_some(), "ranged abilities stay usable in the Attack phase");
 }
 
 #[test]
@@ -2419,8 +2418,9 @@ fn coordinated_fire_excludes_self_and_survives_unit_index_shift() {
         CROSSBOWMEN_ID,
         CROSSBOWMEN_RANGED_ABILITY,
     );
-    // 2 (from two Coordinated Fire activations) + (2 base + 2 bonus) = 6
-    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 6);
+    // 2 base + 2 bonus, counted as ordinary attack in the Attack phase
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 2);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
 }
 
 #[test]
@@ -2525,8 +2525,8 @@ fn unit_attack_bonus_respects_player_and_one_unit_scope_and_ignores_non_attack_a
         CROSSBOWMEN_RANGED_ABILITY,
     );
     assert_eq!(
-        state.players[1].combat_accumulator.attack.ranged, 4,
-        "OneUnit {{ unit_index: 1 }} must NOT boost unit_index 0 (adds base 2 -> total 4)"
+        state.players[1].combat_accumulator.attack.normal, 6,
+        "OneUnit {{ unit_index: 1 }} must NOT boost unit_index 0 (adds base 2 -> total 6)"
     );
 
     // 3. Non-combat Move / Influence abilities are unaffected even when UnitAttackBonus is active

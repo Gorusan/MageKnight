@@ -101,7 +101,7 @@ fn offering_discards_for_a_crystal_through_the_legal_choice() {
     let pending = client.players[0].pending.as_ref().unwrap();
     assert_eq!(
         pending.options,
-        ["Skip".to_owned(), format!("Discard {CARD_MARCH}")]
+        ["Skip", "Discard March"]
     );
 
     apply_enumerated(&mut state, &mut undo, |action| {

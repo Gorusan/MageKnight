@@ -1022,7 +1022,46 @@ pub(crate) fn consume_mana_payment_plan(
         }
     }
 
+    for &color in &consumed_colors {
+        apply_mana_curse(state, player_idx, color);
+    }
     Ok(consumed_colors)
+}
+
+/// Mana Curse: another player's use of the cursed color costs them a Wound, once per turn.
+pub(crate) fn apply_mana_curse(state: &mut GameState, player_idx: usize, used: ManaColor) {
+    let player_id = state.players[player_idx].id.clone();
+    for modifier in &mut state.active_modifiers {
+        if modifier.created_by_player_id == player_id {
+            continue;
+        }
+        if let ModifierEffect::ManaCurse {
+            color,
+            wounded_player_ids_this_turn,
+            ..
+        } = &mut modifier.effect
+        {
+            if ManaColor::from(*color) == used
+                && !wounded_player_ids_this_turn.contains(&player_id)
+            {
+                wounded_player_ids_this_turn.push(player_id.clone());
+                crate::effect_queue::receive_wounds_in_hand(&mut state.players[player_idx], 1);
+            }
+        }
+    }
+}
+
+/// A new turn lets Mana Curse wound this player again.
+pub(crate) fn reset_mana_curse_for_turn(state: &mut GameState, player_id: &mk_types::ids::PlayerId) {
+    for modifier in &mut state.active_modifiers {
+        if let ModifierEffect::ManaCurse {
+            wounded_player_ids_this_turn,
+            ..
+        } = &mut modifier.effect
+        {
+            wounded_player_ids_this_turn.retain(|id| id != player_id);
+        }
+    }
 }
 
 /// Consume one mana of `color` using the shared priority order, returning the
@@ -1191,6 +1230,51 @@ mod tests {
     use super::*;
     use crate::setup::create_solo_game;
     use mk_types::enums::Hero;
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope, ModifierSource};
+
+    #[test]
+    fn mana_curse_wounds_an_opponent_once_per_turn_for_the_cursed_color() {
+        let mut state =
+            crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let caster = state.players[0].id.clone();
+        let opponent = state.players[1].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("curse"),
+            source: ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_MANA_CLAIM),
+                player_id: caster.clone(),
+            },
+            duration: ModifierDuration::Round,
+            scope: ModifierScope::OtherPlayers,
+            effect: ModifierEffect::ManaCurse {
+                color: BasicManaColor::Red,
+                claimed_die_id: state.source.dice[0].id.clone(),
+                wounded_player_ids_this_turn: Vec::new(),
+            },
+            created_at_round: 1,
+            created_by_player_id: caster,
+        });
+        let wounds = |state: &GameState, idx: usize| {
+            state.players[idx]
+                .hand
+                .iter()
+                .filter(|card| card.as_str() == mk_data::cards::CARD_WOUND)
+                .count()
+        };
+
+        apply_mana_curse(&mut state, 0, ManaColor::Red);
+        apply_mana_curse(&mut state, 1, ManaColor::Blue);
+        assert_eq!((wounds(&state, 0), wounds(&state, 1)), (0, 0));
+
+        apply_mana_curse(&mut state, 1, ManaColor::Red);
+        apply_mana_curse(&mut state, 1, ManaColor::Red);
+        assert_eq!(wounds(&state, 1), 1);
+
+        reset_mana_curse_for_turn(&mut state, &opponent);
+        apply_mana_curse(&mut state, 1, ManaColor::Red);
+        assert_eq!(wounds(&state, 1), 2);
+    }
 
     #[test]
     fn reroll_die_changes_color() {

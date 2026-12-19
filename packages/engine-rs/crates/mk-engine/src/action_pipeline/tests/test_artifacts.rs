@@ -5,7 +5,8 @@ use mk_data::cards::{
     CARD_WOUND,
 };
 use mk_data::enemies::{
-    ENEMY_DIGGERS, ENEMY_GARGOYLE, ENEMY_PROWLERS, ENEMY_SHOCKTROOPS_GRAY, ENEMY_THUGS_GRAY,
+    ENEMY_DIGGERS, ENEMY_FIRE_DRAGON, ENEMY_GARGOYLE, ENEMY_PROWLERS, ENEMY_SHOCKTROOPS_GRAY,
+    ENEMY_THUGS_GRAY,
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 
@@ -13,7 +14,7 @@ use mk_data::enemy_piles::format_enemy_token_id;
 #[test]
 fn mysterious_box_awards_fame_after_book_of_wisdom_resolves() {
     let mut state = setup_playing_game(vec![CARD_MYSTERIOUS_BOX, CARD_MARCH]);
-    state.offers.artifacts = vec![CardId::from(CARD_BOOK_OF_WISDOM)];
+    state.decks.artifact_deck = vec![CardId::from(CARD_BOOK_OF_WISDOM)];
     state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
     state.decks.advanced_action_deck.clear();
     let initial_fame = state.players[0].fame;
@@ -27,7 +28,7 @@ fn mysterious_box_awards_fame_after_book_of_wisdom_resolves() {
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
         LegalAction::ResolveBookOfWisdom { selection_index: 0 }));
     assert_eq!(state.players[0].fame, initial_fame + 1);
-    assert!(state.players[0].discard.iter().any(|card| card.as_str() == CARD_REFRESHING_WALK));
+    assert!(state.players[0].hand.iter().any(|card| card.as_str() == CARD_REFRESHING_WALK));
 }
 
 #[test]
@@ -89,224 +90,98 @@ fn tome_of_all_spells_discards_selected_action_card() {
 // Soul Harvester — crystal resolution tests
 // =========================================================================
 
-#[test]
-fn soul_harvester_basic_grants_one_crystal() {
-    use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
+/// Colors of the pending Soul Harvester crystal choice.
+fn soul_harvester_options(state: &GameState) -> Vec<BasicManaColor> {
+    let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else {
+        panic!("expected a crystal choice");
+    };
+    choice
+        .options
+        .iter()
+        .map(|option| match option {
+            CardEffect::GainCrystal { color: Some(color) } => *color,
+            other => panic!("unexpected option {other:?}"),
+        })
+        .collect()
+}
 
-    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
-    let pid = state.players[0].id.clone();
-
-    // Add SoulHarvesterCrystalTracking modifier (basic: limit 1)
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("sh_1"),
-        source: ModifierSource::Card {
-            card_id: CardId::from(CARD_SOUL_HARVESTER),
-            player_id: pid.clone(),
-        },
-        duration: ModifierDuration::Combat,
-        scope: ModifierScope::SelfScope,
-        effect: ModifierEffect::SoulHarvesterCrystalTracking {
-            limit: 1,
-            track_by_attack: false,
-        },
-        created_at_round: 1,
-        created_by_player_id: pid,
-    });
-
-    // Simulate defeating 1 non-summoned enemy
-    resolve_soul_harvester_crystals(&mut state, 0, &[false]);
-
-    // Should have gained 1 crystal (Red, first non-max color)
-    assert_eq!(state.players[0].crystals.red, 1);
+fn soul_harvester_limit(state: &GameState) -> Option<u32> {
+    state.active_modifiers.iter().find_map(|m| match &m.effect {
+        mk_types::modifier::ModifierEffect::SoulHarvesterCrystalTracking { limit, .. } => Some(*limit),
+        _ => None,
+    })
 }
 
 #[test]
-fn soul_harvester_basic_limits_to_one_even_with_multiple_defeats() {
-    use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
+fn soul_harvester_grants_white_for_enemy_without_resistances() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    add_soul_harvester_modifier(&mut state, 0, 1);
 
-    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_DIGGERS]);
-    let pid = state.players[0].id.clone();
+    resolve_soul_harvester_crystals(&mut state, 0, &[0], &mut UndoStack::new());
 
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("sh_1"),
-        source: ModifierSource::Card {
-            card_id: CardId::from(CARD_SOUL_HARVESTER),
-            player_id: pid.clone(),
-        },
-        duration: ModifierDuration::Combat,
-        scope: ModifierScope::SelfScope,
-        effect: ModifierEffect::SoulHarvesterCrystalTracking {
-            limit: 1,
-            track_by_attack: false,
-        },
-        created_at_round: 1,
-        created_by_player_id: pid,
-    });
+    assert_eq!(state.players[0].crystals, Crystals { white: 1, ..Crystals::default() });
+    assert!(state.players[0].pending.active.is_none());
+}
 
-    // 2 non-summoned enemies defeated
-    resolve_soul_harvester_crystals(&mut state, 0, &[false, false]);
+#[test]
+fn soul_harvester_offers_resistance_color_or_white() {
+    let mut state = setup_combat_game(&[ENEMY_FIRE_DRAGON]);
+    add_soul_harvester_modifier(&mut state, 0, 1);
 
-    // Only 1 crystal granted (basic limit)
-    let total_crystals = state.players[0].crystals.red
-        + state.players[0].crystals.blue
-        + state.players[0].crystals.green
-        + state.players[0].crystals.white;
-    assert_eq!(total_crystals, 1);
+    resolve_soul_harvester_crystals(&mut state, 0, &[0], &mut UndoStack::new());
+
+    assert_eq!(
+        soul_harvester_options(&state),
+        vec![BasicManaColor::Red, BasicManaColor::Green, BasicManaColor::White]
+    );
+    assert_eq!(state.players[0].crystals, Crystals::default());
+}
+
+#[test]
+fn soul_harvester_basic_pools_colors_for_its_single_crystal() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_FIRE_DRAGON]);
+    add_soul_harvester_modifier(&mut state, 0, 1);
+
+    resolve_soul_harvester_crystals(&mut state, 0, &[0, 1], &mut UndoStack::new());
+
+    assert_eq!(soul_harvester_options(&state).len(), 3);
+    let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else {
+        panic!("expected a crystal choice");
+    };
+    assert!(choice.continuation.is_empty(), "basic effect grants one crystal only");
+    assert_eq!(soul_harvester_limit(&state), Some(0));
 }
 
 #[test]
 fn soul_harvester_powered_grants_one_per_defeat() {
-    use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
-
     let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_DIGGERS, ENEMY_PROWLERS]);
-    let pid = state.players[0].id.clone();
+    add_soul_harvester_modifier(&mut state, 0, 99);
 
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("sh_p"),
-        source: ModifierSource::Card {
-            card_id: CardId::from(CARD_SOUL_HARVESTER),
-            player_id: pid.clone(),
-        },
-        duration: ModifierDuration::Combat,
-        scope: ModifierScope::SelfScope,
-        effect: ModifierEffect::SoulHarvesterCrystalTracking {
-            limit: 99, // powered: unlimited
-            track_by_attack: false,
-        },
-        created_at_round: 1,
-        created_by_player_id: pid,
-    });
+    resolve_soul_harvester_crystals(&mut state, 0, &[0, 1, 2], &mut UndoStack::new());
 
-    // 3 non-summoned enemies
-    resolve_soul_harvester_crystals(&mut state, 0, &[false, false, false]);
-
-    let total_crystals = state.players[0].crystals.red
-        + state.players[0].crystals.blue
-        + state.players[0].crystals.green
-        + state.players[0].crystals.white;
-    assert_eq!(total_crystals, 3);
+    assert_eq!(state.players[0].crystals.white, 3);
+    assert_eq!(soul_harvester_limit(&state), Some(96));
 }
 
 #[test]
 fn soul_harvester_excludes_summoned_enemies() {
-    use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
-
     let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_DIGGERS]);
-    let pid = state.players[0].id.clone();
+    state.combat.as_mut().unwrap().enemies[1].summoned_by_instance_id =
+        Some(CombatInstanceId::from("summoner"));
+    add_soul_harvester_modifier(&mut state, 0, 99);
 
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("sh_s"),
-        source: ModifierSource::Card {
-            card_id: CardId::from(CARD_SOUL_HARVESTER),
-            player_id: pid.clone(),
-        },
-        duration: ModifierDuration::Combat,
-        scope: ModifierScope::SelfScope,
-        effect: ModifierEffect::SoulHarvesterCrystalTracking {
-            limit: 99,
-            track_by_attack: false,
-        },
-        created_at_round: 1,
-        created_by_player_id: pid,
-    });
+    resolve_soul_harvester_crystals(&mut state, 0, &[0, 1], &mut UndoStack::new());
 
-    // First is non-summoned, second IS summoned
-    resolve_soul_harvester_crystals(&mut state, 0, &[false, true]);
-
-    let total_crystals = state.players[0].crystals.red
-        + state.players[0].crystals.blue
-        + state.players[0].crystals.green
-        + state.players[0].crystals.white;
-    // Only 1 crystal (summoned enemy excluded)
-    assert_eq!(total_crystals, 1);
+    assert_eq!(state.players[0].crystals.white, 1);
 }
 
 #[test]
 fn soul_harvester_no_modifier_does_nothing() {
     let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
-    // No modifier added
-    resolve_soul_harvester_crystals(&mut state, 0, &[false]);
 
-    let total = state.players[0].crystals.red
-        + state.players[0].crystals.blue
-        + state.players[0].crystals.green
-        + state.players[0].crystals.white;
-    assert_eq!(total, 0);
-}
+    resolve_soul_harvester_crystals(&mut state, 0, &[0], &mut UndoStack::new());
 
-#[test]
-fn soul_harvester_crystal_overflow_cycles_colors() {
-    use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
-
-    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
-    let pid = state.players[0].id.clone();
-
-    // Max out red crystals
-    state.players[0].crystals.red = 3;
-
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("sh_o"),
-        source: ModifierSource::Card {
-            card_id: CardId::from(CARD_SOUL_HARVESTER),
-            player_id: pid.clone(),
-        },
-        duration: ModifierDuration::Combat,
-        scope: ModifierScope::SelfScope,
-        effect: ModifierEffect::SoulHarvesterCrystalTracking {
-            limit: 1,
-            track_by_attack: false,
-        },
-        created_at_round: 1,
-        created_by_player_id: pid,
-    });
-
-    resolve_soul_harvester_crystals(&mut state, 0, &[false]);
-
-    // Red is maxed, so should get blue instead
-    assert_eq!(state.players[0].crystals.red, 3); // still 3
-    assert_eq!(state.players[0].crystals.blue, 1); // overflow to blue
-}
-
-#[test]
-fn soul_harvester_decrements_limit() {
-    use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
-
-    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
-    let pid = state.players[0].id.clone();
-
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("sh_d"),
-        source: ModifierSource::Card {
-            card_id: CardId::from(CARD_SOUL_HARVESTER),
-            player_id: pid.clone(),
-        },
-        duration: ModifierDuration::Combat,
-        scope: ModifierScope::SelfScope,
-        effect: ModifierEffect::SoulHarvesterCrystalTracking {
-            limit: 3,
-            track_by_attack: false,
-        },
-        created_at_round: 1,
-        created_by_player_id: pid,
-    });
-
-    resolve_soul_harvester_crystals(&mut state, 0, &[false, false]);
-
-    // Limit should be decremented from 3 to 1 (2 consumed)
-    let remaining = state.active_modifiers.iter().find_map(|m| {
-        if let ModifierEffect::SoulHarvesterCrystalTracking { limit, .. } = &m.effect {
-            Some(*limit)
-        } else {
-            None
-        }
-    });
-    assert_eq!(remaining, Some(1));
+    assert_eq!(state.players[0].crystals, Crystals::default());
 }
 
 // =========================================================================

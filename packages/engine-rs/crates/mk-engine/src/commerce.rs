@@ -619,8 +619,8 @@ pub(crate) fn validate_add_elite_to_offer(
         return Err("AddEliteToOffer: insufficient influence".into());
     }
 
-    if state.decks.unit_deck.is_empty() {
-        return Err("AddEliteToOffer: unit deck empty".into());
+    if state.decks.elite_unit_deck.is_empty() {
+        return Err("AddEliteToOffer: elite unit deck empty".into());
     }
 
     Ok(CITY_ELITE_UNIT_COST)

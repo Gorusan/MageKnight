@@ -220,6 +220,32 @@ fn assign_banner_is_free_action() {
         .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN));
 }
 
+#[test]
+fn turn_can_end_after_assigning_the_last_playable_card() {
+    let (mut state, mut undo) = setup_game_with_banner_and_unit();
+    state.players[0].hand.push(CardId::from(mk_data::cards::CARD_WOUND));
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    let epoch = state.action_epoch;
+
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: mk_types::ids::UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::EndTurn));
+}
+
 // =========================================================================
 // Step 6: Banner of Courage tests
 // =========================================================================

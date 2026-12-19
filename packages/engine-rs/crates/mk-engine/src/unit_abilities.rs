@@ -148,7 +148,7 @@ fn apply_unit_stat_effect(
                 value,
                 true,
             );
-            crate::effect_queue::apply_golden_grail_draw_on_heal_direct(
+            crate::effect_queue::apply_draw_on_heal_direct(
                 state,
                 player_idx,
                 healed,

@@ -38,8 +38,8 @@ pub(crate) mod call_to_arms;
 mod card_queries;
 mod conditions;
 pub(crate) use atomic::{
-    add_wounds_to_hand, apply_golden_grail_draw_on_heal_direct, change_reputation,
-    consume_golden_grail_fame, remove_wounds_from_hand,
+    add_wounds_to_hand, apply_draw_on_heal_direct, change_reputation, consume_golden_grail_fame,
+    receive_wounds_in_hand, record_unit_healed, remove_wounds_from_hand,
 };
 pub(crate) mod continuation;
 mod decompose;

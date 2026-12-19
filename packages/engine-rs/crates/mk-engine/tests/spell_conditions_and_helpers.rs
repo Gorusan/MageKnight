@@ -331,29 +331,21 @@ fn mind_read_basic_and_powered_respect_eligible_color_order_end_to_end() {
 
 #[test]
 fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
-    // Multiplayer basic: steals 1 crystal of each color from opponent, capped at 3 on caster.
+    // Multiplayer basic: the opponent loses one random crystal and the caster gains it.
     let mut mp_state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     mp_state.round_phase = RoundPhase::PlayerTurns;
     mp_state.source.dice.clear();
     mp_state.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
     mp_state.players[0].pure_mana = vec![make_token(ManaColor::Red, false)];
-    mp_state.players[0].crystals.red = 3;
-    mp_state.players[0].crystals.blue = 1;
-    mp_state.players[1].crystals.red = 2;
-    mp_state.players[1].crystals.blue = 1;
-    mp_state.players[1].crystals.green = 1;
-
-    // Note: is_resolvable for ManaMeltdown basic returns false in solo simplification;
-    // execute directly via EffectQueue to verify the multiplayer crystal-steal helper path.
-    let mut queue = mk_engine::effect_queue::EffectQueue::new();
-    queue.push(mk_types::effect::CardEffect::ManaMeltdown { powered: false }, None);
-    queue.drain(&mut mp_state, 0);
-    assert_eq!(mp_state.players[1].crystals.red, 1);
-    assert_eq!(mp_state.players[1].crystals.blue, 0);
-    assert_eq!(mp_state.players[1].crystals.green, 0);
-    assert_eq!(mp_state.players[0].crystals.red, 3, "caster red capped at 3");
-    assert_eq!(mp_state.players[0].crystals.blue, 2);
-    assert_eq!(mp_state.players[0].crystals.green, 1);
+    mp_state.players[1].crystals.blue = 2;
+    let play = enumerate_legal_actions(&mp_state, 0)
+        .actions
+        .into_iter()
+        .find(|action| matches!(action, LegalAction::PlayCardBasic { .. }))
+        .expect("Mana Meltdown should be castable against an opponent");
+    apply_action(&mut mp_state, &mut UndoStack::new(), &play);
+    assert_eq!(mp_state.players[1].crystals.blue, 1);
+    assert_eq!(mp_state.players[0].crystals.blue, 1);
 
     // Powered (Mana Radiance) end-to-end: 2 red + 1 blue crystals + red/black tokens.
     // Because both Red token and Red crystal can pay for Red, PlayCardPowered prompts
@@ -379,14 +371,15 @@ fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
         Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::ManaMeltdownColorSelect { .. })
     ));
     let color_choices = enumerate_legal_actions(&solo, 0).actions;
-    assert_eq!(color_choices.len(), 2);
+    assert_eq!(color_choices.len(), 4, "any basic color may be chosen");
     apply_action(&mut solo, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
     assert_eq!(solo.players[0].crystals.red, 3);
     assert_eq!(
         solo.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
         2
     );
-    assert!(solo.players[0].pure_mana.is_empty(), "capped crystal must not overflow to token");
+    // A fourth crystal of one color becomes a mana token, as everywhere else.
+    assert_eq!(solo.players[0].pure_mana.len(), 1);
 }
 
 // =========================================================================

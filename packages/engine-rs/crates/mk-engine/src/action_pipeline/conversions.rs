@@ -32,10 +32,19 @@ pub(super) fn apply_convert_move_to_attack(
     })?;
 
     let attack_points = move_points / cost_per_point;
+    let in_attack_phase = state
+        .combat
+        .as_ref()
+        .is_some_and(|combat| combat.phase == mk_types::enums::CombatPhase::Attack);
     let player = &mut state.players[player_idx];
     player.move_points -= move_points;
     match attack_type {
         mk_types::modifier::CombatValueType::Attack => {
+            player.combat_accumulator.attack.normal += attack_points;
+            player.combat_accumulator.attack.normal_elements.physical += attack_points;
+        }
+        // Ranged points count as ordinary attack in the Attack phase.
+        mk_types::modifier::CombatValueType::Ranged if in_attack_phase => {
             player.combat_accumulator.attack.normal += attack_points;
             player.combat_accumulator.attack.normal_elements.physical += attack_points;
         }

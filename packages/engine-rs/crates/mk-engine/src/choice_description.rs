@@ -592,6 +592,12 @@ fn card_display_name(card_id: &CardId) -> String {
         .unwrap_or_else(|| card_id.to_string())
 }
 
+fn unit_display_name(unit_id: &mk_types::ids::UnitId) -> String {
+    mk_data::units::get_unit(unit_id.as_str())
+        .map(|def| def.name.to_string())
+        .unwrap_or_else(|| unit_id.to_string())
+}
+
 fn skill_display_name(skill_id: &SkillId) -> String {
     skill_id
         .as_str()
@@ -1337,18 +1343,18 @@ pub(crate) fn describe_choice_resolution(
         Sem::Done => Some("Done".to_string()),
         Sem::Skip => Some("Skip".to_string()),
         Sem::UnitTarget { unit_id, action } => Some(match action {
-            ChoiceUnitAction::Ready => format!("Ready {}", unit_id),
-            ChoiceUnitAction::Heal => format!("Heal {}", unit_id),
+            ChoiceUnitAction::Ready => format!("Ready {}", unit_display_name(&unit_id)),
+            ChoiceUnitAction::Heal => format!("Heal {}", unit_display_name(&unit_id)),
             ChoiceUnitAction::Select | ChoiceUnitAction::OfferSelect => {
-                format!("Select {}", unit_id)
+                format!("Select {}", unit_display_name(&unit_id))
             }
             ChoiceUnitAction::ReadyWithBudget { remaining_levels } => {
-                format!("Ready {} (budget: {})", unit_id, remaining_levels)
+                format!("Ready {} (budget: {})", unit_display_name(&unit_id), remaining_levels)
             }
         }),
         Sem::PeacefulMomentUnit { unit_id, is_heal } => Some(if is_heal {
             unit_id
-                .map(|id| format!("Heal {}", id))
+                .map(|id| format!("Heal {}", unit_display_name(&id)))
                 .unwrap_or_else(|| "Heal unit".to_string())
         } else {
             "Refresh unit".to_string()
@@ -1377,16 +1383,16 @@ pub(crate) fn describe_choice_resolution(
             })
         }
         Sem::CardTarget { card_id, kind } => match kind {
-            ChoiceCardTargetKind::Boost => Some(format!("Boost {}", card_id)),
+            ChoiceCardTargetKind::Boost => Some(format!("Boost {}", card_display_name(&card_id))),
             ChoiceCardTargetKind::DiscardThenContinue => {
                 Some(format!("Discard {}", card_display_name(&card_id)))
             }
-            ChoiceCardTargetKind::ShapeshiftTransform => Some(format!("Transform {}", card_id)),
-            ChoiceCardTargetKind::DiscardForCrystal => Some(format!("Discard {}", card_id)),
+            ChoiceCardTargetKind::ShapeshiftTransform => Some(format!("Transform {}", card_display_name(&card_id))),
+            ChoiceCardTargetKind::DiscardForCrystal => Some(format!("Discard {}", card_display_name(&card_id))),
             ChoiceCardTargetKind::InvocationDiscard {
                 is_wound: _,
                 mana_color,
-            } => Some(format!("Discard {} for {:?} mana", card_id, mana_color)),
+            } => Some(format!("Discard {} for {:?} mana", card_display_name(&card_id), mana_color)),
             ChoiceCardTargetKind::BloodBasicAa => mk_data::cards::get_card(card_id.as_str())
                 .map(|def| format!("Gain {}", def.name)),
             ChoiceCardTargetKind::BloodPoweredAa => mk_data::cards::get_card(card_id.as_str())
@@ -1395,16 +1401,16 @@ pub(crate) fn describe_choice_resolution(
                 Some(format!("Discard {}", card_display_name(&card_id)))
             }
             ChoiceCardTargetKind::MagicTalentSpell { mode, .. } => Some(match mode {
-                EffectMode::Basic => format!("Cast {}", card_id),
-                EffectMode::Powered => format!("Cast {} (powered)", card_id),
+                EffectMode::Basic => format!("Cast {}", card_display_name(&card_id)),
+                EffectMode::Powered => format!("Cast {} (powered)", card_display_name(&card_id)),
             }),
             ChoiceCardTargetKind::MagicTalentGain { color } => {
-                Some(format!("Gain {} (spend {:?})", card_id, color))
+                Some(format!("Gain {} (spend {:?})", card_display_name(&card_id), color))
             }
             ChoiceCardTargetKind::MysteriousBox { mode } => Some(match mode {
-                MysteriousBoxOptionMode::Basic => format!("Use {} (basic)", card_id),
-                MysteriousBoxOptionMode::Powered => format!("Use {} (powered)", card_id),
-                MysteriousBoxOptionMode::Skip => format!("Skip {}", card_id),
+                MysteriousBoxOptionMode::Basic => format!("Use {} (basic)", card_display_name(&card_id)),
+                MysteriousBoxOptionMode::Powered => format!("Use {} (powered)", card_display_name(&card_id)),
+                MysteriousBoxOptionMode::Skip => format!("Skip {}", card_display_name(&card_id)),
             }),
         },
         Sem::ManaColorOption { color, kind } => Some(match kind {

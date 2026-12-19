@@ -43,6 +43,8 @@ fn token(color: ManaColor) -> ManaToken {
 
 fn setup(spells: &[&str], powered: bool) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
+    // The baselines predate the artifact deck, which these cards never touch.
+    state.decks.artifact_deck.clear();
     state.round_phase = RoundPhase::PlayerTurns;
     state.source.dice.clear();
     state.players[0].hand = [CARD_MAGIC_TALENT, CARD_PROMISE]

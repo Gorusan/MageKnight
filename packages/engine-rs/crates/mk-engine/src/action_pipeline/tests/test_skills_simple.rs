@@ -1340,7 +1340,7 @@ fn on_her_own_cannot_recruit_does_not_block_other_commerce_free_recruit_or_unit_
     // 4. AddEliteToOffer at conquered White City
     let (mut state, mut undo) =
         setup_wolfhawk_at_site(SiteType::City, true, Some(BasicManaColor::White));
-    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    state.decks.elite_unit_deck = vec![mk_types::ids::UnitId::from(mk_data::units::UNIT_ALTEM_MAGES)];
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
     resolve_choice(&mut state, &mut undo, 0); // +3 Influence & CannotRecruit
 
@@ -2958,7 +2958,7 @@ fn deadly_aim_ranged_phase_boosts_ranged_attack_card_preserving_element() {
 
 #[test]
 fn deadly_aim_attack_phase_boosts_ranged_card_and_sideways_attack() {
-    // Ranged/Siege card played in Attack phase gets +2 while keeping its Ranged/Fire type
+    // Ranged/Siege card played in Attack phase gets +2 and counts as an ordinary attack, keeping its element
     let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.players[0].hand = vec![CardId::from(CARD_ICE_BOLT)];
@@ -2983,9 +2983,9 @@ fn deadly_aim_attack_phase_boosts_ranged_card_and_sideways_attack() {
     )
     .unwrap();
 
-    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 5);
-    assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.ice, 5);
-    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.ice, 5);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 0);
 
     // Sideways Attack in Attack phase gets +2 (1 + 2 = 3) and consumes the modifier
     let (mut state2, mut undo2) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
@@ -6152,7 +6152,7 @@ fn mysterious_box_circlet_basic_polarization_resumes_fame_continuation_after_bot
     state.phase = GamePhase::Round;
     state.time_of_day = TimeOfDay::Day;
     state.source.dice.clear();
-    state.offers.artifacts = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.decks.artifact_deck = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
     state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_POLARIZATION)];
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
     state.players[0].pure_mana = vec![

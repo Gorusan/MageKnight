@@ -14,12 +14,14 @@ use mk_types::{
 use mk_data::cards::{CARD_DRUIDIC_STAFF, CARD_MYSTERIOUS_BOX, CARD_RUBY_RING};
 
 
+const REVEALED_ARTIFACT_NAME: &str = "Ruby Ring";
+
 #[test]
 fn mysterious_box_basic_choice_preserves_public_effect_without_revealing_artifact() {
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    state.offers.artifacts = vec![CardId::from(CARD_RUBY_RING)];
+    state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let play = LegalAction::PlayCardBasic {
@@ -36,7 +38,7 @@ fn mysterious_box_basic_choice_preserves_public_effect_without_revealing_artifac
         .describe()
         .expect("effect should have public narration");
     let owner_view = to_client_state(&state, &state.players[0].id);
-    assert!(owner_view.players[0].pending.as_ref().unwrap().options[0].contains(CARD_RUBY_RING));
+    assert!(owner_view.players[0].pending.as_ref().unwrap().options[0].contains(REVEALED_ARTIFACT_NAME));
     let opponent_view = to_client_state(&state, &state.players[1].id);
     assert!(opponent_view.players[0]
         .pending
@@ -64,6 +66,7 @@ fn mysterious_box_basic_choice_preserves_public_effect_without_revealing_artifac
         &format!("Use artifact (basic) → {public_effect}")
     );
     assert!(!description.contains(CARD_RUBY_RING));
+    assert!(!description.contains(REVEALED_ARTIFACT_NAME));
 }
 
 #[test]
@@ -71,7 +74,7 @@ fn mysterious_box_powered_and_skip_events_do_not_expose_the_artifact() {
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    state.offers.artifacts = vec![CardId::from(CARD_RUBY_RING)];
+    state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let play = LegalAction::PlayCardBasic {
@@ -110,6 +113,7 @@ fn mysterious_box_powered_and_skip_events_do_not_expose_the_artifact() {
             .expect("expected choice narration");
         assert_eq!(description, expected);
         assert!(!description.contains(CARD_RUBY_RING));
+    assert!(!description.contains(REVEALED_ARTIFACT_NAME));
     }
 }
 
@@ -118,7 +122,7 @@ fn mysterious_box_distinguishes_staff_modes_without_naming_the_artifact() {
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    state.offers.artifacts = vec![CardId::from(CARD_DRUIDIC_STAFF)];
+    state.decks.artifact_deck = vec![CardId::from(CARD_DRUIDIC_STAFF)];
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     apply_legal_action(

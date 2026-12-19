@@ -745,6 +745,8 @@ enum EffectLeafClass {
     /// Neutral for move/influence gating outside combat, yet tactically useful in all combat phases
     /// (`GainCrystal`, `ConvertManaToCrystal`, `ApplyModifier`).
     NeutralCombatUseful,
+    /// Protects a Unit from enemy damage: useful in combat until damage is assigned.
+    UnitProtection,
     /// Neutral for move/influence gating and not tactically useful on its own in combat
     /// (`ChangeReputation`, `GainFame`, `TakeWound`, `Noop`, `Cure`, unit/banner/hand-limit effects).
     Neutral,
@@ -761,7 +763,11 @@ impl EffectLeafClass {
     fn allows_influence_only(self) -> bool {
         matches!(
             self,
-            Self::Influence | Self::Disease | Self::NeutralCombatUseful | Self::Neutral
+            Self::Influence
+                | Self::Disease
+                | Self::NeutralCombatUseful
+                | Self::UnitProtection
+                | Self::Neutral
         )
     }
 
@@ -772,7 +778,11 @@ impl EffectLeafClass {
     fn allows_move_only(self) -> bool {
         matches!(
             self,
-            Self::Move | Self::Disease | Self::NeutralCombatUseful | Self::Neutral
+            Self::Move
+                | Self::Disease
+                | Self::NeutralCombatUseful
+                | Self::UnitProtection
+                | Self::Neutral
         )
     }
 
@@ -789,7 +799,7 @@ impl EffectLeafClass {
     }
 
     fn allows_combat_only(self) -> bool {
-        self.is_combat_leaf() || matches!(self, Self::Disease | Self::Neutral)
+        self.is_combat_leaf() || matches!(self, Self::Disease | Self::UnitProtection | Self::Neutral)
     }
 
     /// Whether a single leaf provides tactical value in the given combat phase and state.
@@ -802,6 +812,7 @@ impl EffectLeafClass {
                 | Self::SkipEnemyAttack
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
+                | Self::UnitProtection
                 | Self::SpecialAlwaysPlayable => true,
                 Self::SelectCombatEnemy { defeat_only } => !defeat_only,
                 Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
@@ -815,6 +826,7 @@ impl EffectLeafClass {
                 | Self::SkipEnemyAttack
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
+                | Self::UnitProtection
                 | Self::SpecialAlwaysPlayable => true,
                 Self::SelectCombatEnemy { defeat_only } => !defeat_only,
                 Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
@@ -840,6 +852,7 @@ impl EffectLeafClass {
                 | Self::Block
                 | Self::Healing
                 | Self::SkipEnemyAttack
+                | Self::UnitProtection
                 | Self::Neutral => false,
             },
             CombatPhase::AssignDamage => true,
@@ -954,6 +967,11 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
             ClassifiedEffect::Leaf(EffectLeafClass::NeutralCombatUseful)
         }
 
+        // Unit resistances only matter before damage is assigned.
+        CardEffect::SelectUnitForModifier { .. } => {
+            ClassifiedEffect::Leaf(EffectLeafClass::UnitProtection)
+        }
+
         // === Neutral leaves (no move/influence gating, not tactically useful alone in combat) ===
         CardEffect::ChangeReputation { .. }
         | CardEffect::GainFame { .. }
@@ -970,7 +988,6 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::RushOfAdrenaline { .. }
         | CardEffect::EnergyFlow { .. }
         | CardEffect::ReadyUnitsBudget { .. }
-        | CardEffect::SelectUnitForModifier { .. }
         | CardEffect::Cure { .. } => ClassifiedEffect::Leaf(EffectLeafClass::Neutral),
 
         // === Complex / multi-purpose special leaves ===

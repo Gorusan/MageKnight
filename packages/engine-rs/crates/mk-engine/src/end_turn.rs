@@ -453,6 +453,8 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
     // Clear any unanswered cooperative assault proposal before forfeiting turn.
     state.pending_cooperative_assault = None;
 
+    apply_mysterious_box_cleanup(state, player_idx);
+
     // Minimal turn cleanup (return dice, expire Turn modifiers, reset flags/mana) —
     // no site benefits and no card draw.
     cleanup_turn_without_draw(state, player_idx);
@@ -834,6 +836,7 @@ fn reset_player_turn_inner(
     player.flags.remove(PlayerFlags::HAS_RESTED_THIS_TURN);
     player.flags.remove(PlayerFlags::KNOCKED_OUT);
     player.flags.remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+    player.flags.remove(PlayerFlags::CURE_ACTIVE);
     player
         .flags
         .remove(PlayerFlags::BANNER_OF_PROTECTION_ACTIVE);
@@ -1147,6 +1150,7 @@ fn advance_turn_with_round_end_candidates(
         state.turn_number += 1;
         let owner_id = state.players[current_player_idx].id.clone();
         crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
+        begin_player_turn(state, current_player_idx);
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1165,6 +1169,7 @@ fn advance_turn_with_round_end_candidates(
         // Refresh once-per-turn skill cooldowns (but NOT once-per-round)
         player.skill_cooldowns.used_this_turn.clear();
         player.skill_cooldowns.used_this_combat.clear();
+        begin_player_turn(state, current_player_idx);
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1288,32 +1293,39 @@ fn advance_from_turn_slot(
         .position(|p| &p.id == next_player_id)
         .expect("Turn order entry not found in players");
 
-    start_player_turn(state, next_player_idx);
+    state.turn_number += 1;
+    begin_player_turn(state, next_player_idx);
+
+    EndTurnResult::NextPlayer {
+        next_player_idx,
+    }
+}
+
+/// Everything that happens when a player's own turn begins, including the first turn of a round
+/// and extra turns. Callers advance `turn_number`.
+pub(crate) fn begin_player_turn(state: &mut GameState, player_idx: usize) {
+    apply_turn_start_effects(state, player_idx);
 
     // Refresh or clear any deferred turn-start tactic pending (Rethink/Preparation/ManaSteal)
     // against the player's current hand, deck, and Mana Source BEFORE plunder setup so a
     // cleared pending does not suppress PlunderDecision while a valid pending still blocks it.
-    refresh_or_clear_turn_start_tactic_pending(state, next_player_idx);
+    refresh_or_clear_turn_start_tactic_pending(state, player_idx);
 
-    // Setup next player: Plunder decision at unconquered inhabited sites
-    apply_plunder_decision(state, next_player_idx);
+    // Plunder decision at unconquered inhabited sites
+    apply_plunder_decision(state, player_idx);
 
-    // Sparing Power before-turn setup: if next player has sparing_power and hasn't flipped
+    // Sparing Power before-turn setup: if the player has sparing_power and hasn't flipped
     {
-        let next_player = &state.players[next_player_idx];
-        if next_player.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_SPARING_POWER)
-            && !next_player.flags.contains(PlayerFlags::TACTIC_FLIPPED)
+        let player = &state.players[player_idx];
+        if player.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_SPARING_POWER)
+            && !player.flags.contains(PlayerFlags::TACTIC_FLIPPED)
         {
-            let player = &mut state.players[next_player_idx];
+            let player = &mut state.players[player_idx];
             player.flags.insert(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
             player.pending.active = Some(mk_types::pending::ActivePending::TacticDecision(
                 mk_types::pending::PendingTacticDecision::SparingPower,
             ));
         }
-    }
-
-    EndTurnResult::NextPlayer {
-        next_player_idx,
     }
 }
 
@@ -1533,6 +1545,9 @@ pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
                 }
             }
         }
+        for player_idx in 0..state.players.len() {
+            crate::movement::reveal_garrisons_around_player(state, player_idx);
+        }
     }
 
     // Mine Liberation: at the start of Day or Night, each player gains 1 crystal
@@ -1588,8 +1603,9 @@ pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
         &mut state.offers.spells,
         &mut state.decks.spell_deck,
     );
-    // Unit offer: clear and redraw (player_count + 2)
-    let unit_offer_size = state.players.len() + 2;
+    // Unit offer: clear and redraw (player_count + 2 + scenario extra)
+    let unit_offer_size =
+        state.players.len() + 2 + state.scenario_config.extra_unit_offer_slots as usize;
     let core_revealed = has_core_tile_revealed(state);
     let elite_enabled = state.scenario_config.elite_units_enabled;
     mk_data::unit_offers::refresh_unit_offer(
@@ -1713,6 +1729,7 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     all_cards.append(&mut player.play_area);
     all_cards.append(&mut player.deck);
     all_cards.append(&mut player.time_bending_set_aside_cards);
+    all_cards.append(&mut player.tactic_state.sparing_power_stored);
 
     // Shuffle all cards
     state.rng.shuffle(&mut all_cards);
@@ -1893,8 +1910,13 @@ fn apply_deep_mine_choice(state: &mut GameState, player_idx: usize) -> bool {
 /// Start the player's turn without installing regular-slot tactic or site prompts.
 pub(crate) fn start_player_turn(state: &mut GameState, player_idx: usize) {
     state.turn_number += 1;
+    apply_turn_start_effects(state, player_idx);
+}
+
+fn apply_turn_start_effects(state: &mut GameState, player_idx: usize) {
     let player_id = state.players[player_idx].id.clone();
     crate::modifiers::expire_modifiers_turn_start(&mut state.active_modifiers, &player_id);
+    crate::mana::reset_mana_curse_for_turn(state, &player_id);
     if state.players.len() == 1 {
         crate::skills::skills_interactive::expire_solo_interactive_skills(state, &player_id);
     } else {
@@ -2370,6 +2392,36 @@ mod tests {
         end_turn(&mut state, 0).unwrap();
 
         assert_eq!(state.round, 2);
+    }
+
+    #[test]
+    fn round_end_returns_cards_stored_under_sparing_power() {
+        const STORED: &str = "stored_card";
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.players[0].deck.clear();
+        state.players[0].tactic_state.sparing_power_stored = vec![CardId::from(STORED)];
+
+        play_card_sideways(&mut state, 0, 0, SidewaysAs::Move).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        assert!(state.players[0].hand.contains(&CardId::from(STORED)));
+    }
+
+    #[test]
+    fn forfeited_turn_returns_the_mysterious_box_artifact() {
+        const REVEALED: &str = "some_artifact";
+        let mut state = setup_playing_game(vec![]);
+        state.players[0].play_area = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
+        state.players[0].mysterious_box_state = Some(MysteriousBoxState {
+            revealed_artifact_id: CardId::from(REVEALED),
+            used_as: MysteriousBoxUsage::Unused,
+            played_card_from_hand_before_play: false,
+        });
+
+        forfeit_turn(&mut state, 0).unwrap();
+
+        assert!(state.decks.artifact_deck.contains(&CardId::from(REVEALED)));
+        assert!(state.players[0].mysterious_box_state.is_none());
     }
 
     #[test]
@@ -4755,7 +4807,7 @@ mod tests {
             played_card_from_hand_before_play: false,
         });
         // The revealed artifact should go back to deck
-        state.offers.artifacts.clear(); // clear so we can verify it was returned
+        state.decks.artifact_deck.clear(); // clear so we can verify it was returned
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         let _result = end_turn(&mut state, 0);

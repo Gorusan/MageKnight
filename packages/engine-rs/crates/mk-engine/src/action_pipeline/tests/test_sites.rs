@@ -3381,9 +3381,9 @@ fn disband_unit_for_reward_replaces_unit() {
     assert!(state.players[0].units.iter().any(|u| u.unit_id.as_str() == "herbalists"),
         "Herbalists should be recruited");
 
-    // Offer replenished from deck
-    assert!(state.offers.units.iter().any(|u| u.as_str() == UNIT_FORESTERS),
-        "Offer should be replenished from deck");
+    // The offer is only refilled at the end of the round
+    assert!(state.offers.units.is_empty());
+    assert_eq!(state.decks.unit_deck.len(), 1);
 
     assert!(state.players[0].pending.active.is_none());
 }
@@ -4051,14 +4051,14 @@ fn white_city_add_elite_enumerated() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::White);
     state.players[0].influence_points = 2;
-    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)];
+    state.decks.elite_unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)];
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let add_elites: Vec<_> = actions.actions.iter()
         .filter(|a| matches!(a, LegalAction::AddEliteToOffer))
         .collect();
-    assert_eq!(add_elites.len(), 1, "Should show AddEliteToOffer when unit deck non-empty");
+    assert_eq!(add_elites.len(), 1, "Should show AddEliteToOffer when elite deck non-empty");
 }
 
 #[test]
@@ -4066,13 +4066,14 @@ fn white_city_add_elite_empty_deck() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::White);
     state.players[0].influence_points = 5;
-    state.decks.unit_deck.clear();
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.decks.elite_unit_deck.clear();
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let add_elites: Vec<_> = actions.actions.iter()
         .filter(|a| matches!(a, LegalAction::AddEliteToOffer))
         .collect();
-    assert!(add_elites.is_empty(), "No AddEliteToOffer when unit deck is empty");
+    assert!(add_elites.is_empty(), "No AddEliteToOffer when elite deck is empty");
 }
 
 #[test]
@@ -4080,7 +4081,7 @@ fn white_city_add_elite_executes() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::White);
     state.players[0].influence_points = 5;
-    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)];
+    state.decks.elite_unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)];
     let pre_offer_len = state.offers.units.len();
 
     let mut undo = UndoStack::new();
@@ -4094,7 +4095,7 @@ fn white_city_add_elite_executes() {
     assert_eq!(state.players[0].influence_points, 3, "Should deduct 2 influence");
     assert_eq!(state.offers.units.len(), pre_offer_len + 1, "Unit offer grows by 1");
     assert!(state.offers.units.iter().any(|u| u.as_str() == UNIT_ALTEM_MAGES), "Elite should be in offer");
-    assert!(state.decks.unit_deck.is_empty(), "Unit deck should be reduced");
+    assert!(state.decks.elite_unit_deck.is_empty(), "Elite deck should be reduced");
     // Free action — HAS_TAKEN_ACTION not set
     assert!(
         !state.players[0].flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
@@ -4266,7 +4267,7 @@ fn shield_bonus_once_per_turn() {
     let pid = state.players[0].id.clone();
     let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
     hex.shield_tokens.push(pid.clone());
-    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES), mk_types::ids::UnitId::from(UNIT_UTEM_CROSSBOWMEN)];
+    state.decks.elite_unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES), mk_types::ids::UnitId::from(UNIT_UTEM_CROSSBOWMEN)];
 
     // First purchase: 1 influence + 1 shield = 2 (enough for elite add at cost 2)
     let epoch = state.action_epoch;

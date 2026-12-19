@@ -680,6 +680,7 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
     assert!(opp_pending.card_ids.is_empty());
     assert!(opp_pending.skill_ids.is_empty());
 
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     // Selecting index 1 must cast Charm (+4 Influence and Charm's site bonus choice),
     // not Wings of Wind (0 Influence and flight distance choice).
     apply_legal_action(

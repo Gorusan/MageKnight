@@ -147,6 +147,12 @@ pub(super) fn apply_select_tactic(
     end_turn::advance_past_non_player_turns(state, &mut next_turn_idx, None);
     state.current_player_index = next_turn_idx as u32;
 
+    // The round's first turn begins now
+    let first_actor = state.turn_order[next_turn_idx].clone();
+    if let Some(first_player_idx) = state.players.iter().position(|p| p.id == first_actor) {
+        end_turn::begin_player_turn(state, first_player_idx);
+    }
+
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,

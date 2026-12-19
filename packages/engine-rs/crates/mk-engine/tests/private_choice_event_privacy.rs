@@ -16,6 +16,7 @@ use mk_types::{
 use mk_data::cards::{CARD_STAMINA, CARD_WOUND};
 
 const PRIVATE_CARD: &str = CARD_STAMINA;
+const PRIVATE_CARD_NAME: &str = "Stamina";
 
 fn state_with_choice(resolution: ChoiceResolution, count: usize) -> GameState {
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Braevalar);
@@ -36,7 +37,7 @@ fn state_with_choice(resolution: ChoiceResolution, count: usize) -> GameState {
 fn resolve_private_choice(mut state: GameState, index: usize, expected: &str) -> GameState {
     let owner = to_client_state(&state, &state.players[0].id);
     let label = &owner.players[0].pending.as_ref().unwrap().options[index];
-    assert!(label.contains(PRIVATE_CARD), "owner label: {label}");
+    assert!(label.contains(PRIVATE_CARD_NAME), "owner label: {label}");
     let opponent = to_client_state(&state, &state.players[1].id);
     assert!(opponent.players[0]
         .pending
@@ -63,6 +64,7 @@ fn resolve_private_choice(mut state: GameState, index: usize, expected: &str) ->
         .expect("choice event with description");
     assert_eq!(public_description, expected);
     assert!(!public_description.contains(PRIVATE_CARD));
+    assert!(!public_description.contains(PRIVATE_CARD_NAME));
     state
 }
 
@@ -179,7 +181,7 @@ fn invocation_wound_choice_keeps_card_identity_private_and_discards_wound() {
     let owner = to_client_state(&state, &state.players[0].id);
     assert_eq!(
         owner.players[0].pending.as_ref().unwrap().options[0],
-        "Discard wound for Black mana"
+        "Discard Wound for Black mana"
     );
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);

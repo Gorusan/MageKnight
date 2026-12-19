@@ -31,13 +31,10 @@ pub(super) fn apply_ready_all_units(state: &mut GameState, player_idx: usize) ->
 
 pub(super) fn apply_heal_all_units(state: &mut GameState, player_idx: usize) -> ResolveResult {
     let player = &mut state.players[player_idx];
-    for unit in &mut player.units {
-        if unit.wounded {
-            unit.heal_completely();
-            let iid = unit.instance_id.clone();
-            if !player.units_healed_this_turn.contains(&iid) {
-                player.units_healed_this_turn.push(iid);
-            }
+    for unit_idx in 0..player.units.len() {
+        if player.units[unit_idx].wounded {
+            player.units[unit_idx].heal_completely();
+            super::record_unit_healed(player, unit_idx);
         }
     }
     ResolveResult::Applied
@@ -313,13 +310,12 @@ pub(super) fn apply_mysterious_box(
     player_idx: usize,
     undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
-    // Reveal top artifact from artifact deck/offer.
-    if state.offers.artifacts.is_empty() {
+    // Reveal the top card of the artifact deck.
+    if state.decks.artifact_deck.is_empty() {
         return ResolveResult::Skipped;
     }
 
-    // Reveal the top artifact (first in offer)
-    let artifact_id = state.offers.artifacts.remove(0);
+    let artifact_id = state.decks.artifact_deck.remove(0);
 
     // Look up the revealed artifact's definition
     let card_def = match mk_data::cards::get_card(artifact_id.as_str()) {

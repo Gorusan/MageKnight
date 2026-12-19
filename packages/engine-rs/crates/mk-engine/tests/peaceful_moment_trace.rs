@@ -36,6 +36,8 @@ fn unit(id: &str, level: u8, spent: bool, wounded: bool) -> PlayerUnit {
 
 fn setup(powered: bool) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
+    // The baselines predate the artifact deck, which these cards never touch.
+    state.decks.artifact_deck.clear();
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = [CARD_PEACEFUL_MOMENT, CARD_WOUND, CARD_WOUND, CARD_MARCH]
         .into_iter()

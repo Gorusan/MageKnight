@@ -89,13 +89,10 @@ pub(super) fn apply_peaceful_moment_convert(
 
     // Refresh spent unit (powered only, not yet refreshed)
     if allow_refresh && !refreshed {
-        if let Some(unit_index) =
-            peaceful_moment_refresh_target_indices(&player.units, influence_remaining).first()
+        for unit_index in peaceful_moment_refresh_target_indices(&player.units, influence_remaining)
         {
             options.push(CardEffect::Noop);
-            option_map.push(PeacefulMomentOption::RefreshUnit {
-                unit_index: *unit_index,
-            });
+            option_map.push(PeacefulMomentOption::RefreshUnit { unit_index });
         }
     }
 

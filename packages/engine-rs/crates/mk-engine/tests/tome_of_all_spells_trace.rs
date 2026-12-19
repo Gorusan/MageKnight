@@ -18,6 +18,8 @@ use mk_data::cards::{
 };
 fn setup(offer: &[&str], _powered: bool) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
+    // The baselines predate the artifact deck, which these cards never touch.
+    state.decks.artifact_deck.clear();
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = [CARD_TOME_OF_ALL_SPELLS, CARD_WOUND, CARD_FIREBALL, CARD_RAGE]
         .into_iter()
@@ -213,7 +215,7 @@ fn powered_tome_preserves_spell_choice_and_resumes_after_serialization() {
             assert_eq!(choice.card_id, Some(CardId::from(CARD_MANA_MELTDOWN)));
             assert!(matches!(&choice.resolution,
                 ChoiceResolution::ManaMeltdownColorSelect { available_colors }
-                    if available_colors.len() == 2));
+                    if available_colors.len() == 4));
         }
         other => panic!("expected Mana Meltdown choice, got {other:?}"),
     }

@@ -144,7 +144,7 @@ fn resolve_book_of_wisdom_selection(
 ) {
     match pending.mode {
         mk_types::pending::EffectMode::Basic => {
-            // Remove AA from offer, add to player's discard
+            // Remove AA from offer, add to player's hand
             if let Some(idx) = state
                 .offers
                 .advanced_actions
@@ -156,19 +156,17 @@ fn resolve_book_of_wisdom_selection(
                     undo_stack.set_checkpoint();
                 }
             }
-            state.players[player_idx].discard.push(selected_id.clone());
+            state.players[player_idx].hand.push(selected_id.clone());
         }
         mk_types::pending::EffectMode::Powered => {
-            // Remove spell from offer, add to top of player's deck
+            // Remove spell from offer, add to player's hand
             if let Some(idx) = state.offers.spells.iter().position(|id| id == selected_id) {
                 state.offers.spells.remove(idx);
                 if super::replenish_spell_offer(state) {
                     undo_stack.set_checkpoint();
                 }
             }
-            state.players[player_idx]
-                .deck
-                .insert(0, selected_id.clone());
+            state.players[player_idx].hand.push(selected_id.clone());
             // Powered mode also grants a crystal of the discarded card's color
             if let Some(color) = pending.thrown_card_color {
                 mana::gain_crystal(&mut state.players[player_idx], color);

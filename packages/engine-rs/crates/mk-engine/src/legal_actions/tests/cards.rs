@@ -3130,3 +3130,31 @@ fn pending_choice_prunes_expose_against_fortified_arcane_immune_keeps_ranged() {
         vec![0, 1]
     );
 }
+
+#[test]
+fn force_of_nature_basic_is_playable_only_before_damage_is_assigned() {
+    for (phase, expected) in [
+        (CombatPhase::RangedSiege, true),
+        (CombatPhase::Block, true),
+        (CombatPhase::Attack, false),
+    ] {
+        let (mut state, undo) = setup_card_combat(
+            mk_data::cards::CARD_FORCE_OF_NATURE,
+            &[mk_data::enemies::ENEMY_PROWLERS],
+        );
+        state.players[0].units.push(crate::make_unit(
+            "unit_0",
+            mk_data::units::UNIT_PEASANTS,
+            1,
+            false,
+        ));
+        state.combat.as_mut().unwrap().phase = phase;
+
+        let playable = enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .iter()
+            .any(|action| matches!(action, LegalAction::PlayCardBasic { .. }));
+
+        assert_eq!(playable, expected, "{phase:?}");
+    }
+}

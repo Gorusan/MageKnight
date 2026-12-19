@@ -438,9 +438,8 @@ fn volkare_attack_limited_discards_powered_box_without_losing_the_revealed_artif
     use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_RUBY_RING};
     let (mut state, mut undo) = attack_game();
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    state.offers.artifacts = vec![CardId::from(CARD_RUBY_RING)];
-    let mut expected = state.decks.artifact_deck.clone();
-    expected.push(CardId::from(CARD_RUBY_RING));
+    state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
+    let expected = state.decks.artifact_deck.clone();
     respond(&mut state, &mut undo, FaceVolkareLimited);
     apply_enumerated(&mut state, &mut undo, |a| {
         matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MYSTERIOUS_BOX)
@@ -448,7 +447,7 @@ fn volkare_attack_limited_discards_powered_box_without_losing_the_revealed_artif
     apply_enumerated(&mut state, &mut undo, |a| {
         matches!(a, LegalAction::ResolveChoice { choice_index: 1 })
     });
-    assert!(state.offers.artifacts.is_empty());
+    assert!(state.decks.artifact_deck.is_empty());
     for _ in 0..4 {
         apply_enumerated(&mut state, &mut undo, |a| *a == LegalAction::EndCombatPhase);
     }

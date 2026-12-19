@@ -2326,7 +2326,7 @@ mod tests {
         assert_eq!(snap3["epoch"].as_u64().unwrap(), epoch2 + 1);
         assert!(session.state.players[0].pending.active.is_none());
         assert_eq!(
-            session.state.players[0].deck.first().map(|c| c.as_str()),
+            session.state.players[0].hand.last().map(|c| c.as_str()),
             Some(CARD_FLAME_WALL)
         );
         assert!(session.state.players[0].crystals.red >= 1);
@@ -2430,6 +2430,10 @@ mod tests {
             serde_json::json!(["Cast Wings of Wind", "Cast Charm"])
         );
 
+        // Charm's bonus needs an ongoing interaction.
+        session.state.players[0]
+            .flags
+            .insert(mk_types::state::PlayerFlags::IS_INTERACTING);
         let pick_charm = snap2["legal_actions"]
             .as_array()
             .unwrap()
@@ -2439,17 +2443,20 @@ mod tests {
             .clone();
         let snap3 = apply_wire_action_json(&mut session, &pick_charm, epoch2).unwrap();
         assert_eq!(session.state.players[0].influence_points, 4);
-        // Resolve Charm's site-bonus choice (player starts on Portal hex) so the turn is clear.
+        // Resolve Charm's interaction bonus choice so the turn is clear.
         let epoch3 = snap3["epoch"].as_u64().unwrap();
         let pick_charm_bonus = snap3["legal_actions"]
             .as_array()
             .unwrap()
             .iter()
             .find(|a| a["ResolveChoice"]["choice_index"] == 0)
-            .expect("Charm at Portal hex opens a bonus choice")
+            .expect("Charm during interaction opens a bonus choice")
             .clone();
         let snap3_done = apply_wire_action_json(&mut session, &pick_charm_bonus, epoch3).unwrap();
         assert!(snap3_done["state"]["players"][0]["pending"].is_null());
+        session.state.players[0]
+            .flags
+            .remove(mk_types::state::PlayerFlags::IS_INTERACTING);
 
         // 2. Circlet of Proficiency live wire
         session.state.players[0].hand = vec![mk_types::ids::CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];

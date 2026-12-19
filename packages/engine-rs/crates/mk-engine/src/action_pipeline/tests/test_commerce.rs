@@ -340,7 +340,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
         );
         state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
         state.players[0].influence_points = 5;
-        state.decks.unit_deck = vec![UnitId::from(UNIT_ALTEM_MAGES)];
+        state.decks.elite_unit_deck = vec![UnitId::from(UNIT_ALTEM_MAGES)];
         state.offers.units = vec![UnitId::from(UNIT_PEASANTS), UnitId::from(UNIT_SCOUTS)];
 
         let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -571,7 +571,7 @@ fn rejected_city_purchases_preserve_state_and_undo_stack() {
         state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
         state.players[0].influence_points = 20;
         state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
-        state.decks.unit_deck = vec![UnitId::from(UNIT_ALTEM_MAGES)];
+        state.decks.elite_unit_deck = vec![UnitId::from(UNIT_ALTEM_MAGES)];
         state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
         state.decks.advanced_action_deck = vec![CardId::from(CARD_AGILITY)];
 

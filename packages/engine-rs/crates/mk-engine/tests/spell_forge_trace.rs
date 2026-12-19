@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 use mk_data::cards::{CARD_FIREBALL, CARD_MARCH, CARD_RESTORATION, CARD_SPELL_FORGE, CARD_TREMOR};
 fn setup(spells: &[&str], powered: bool, capped: bool) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
+    // The baselines predate the artifact deck, which these cards never touch.
+    state.decks.artifact_deck.clear();
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = [CARD_SPELL_FORGE, CARD_MARCH].into_iter().map(CardId::from).collect();
     state.offers.spells = spells.iter().map(|id| CardId::from(*id)).collect();

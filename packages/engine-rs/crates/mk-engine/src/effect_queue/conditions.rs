@@ -132,8 +132,13 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         // SelectCombatEnemy: only in combat
         CardEffect::SelectCombatEnemy { .. } => state.combat.is_some(),
 
-        // Cure: need wounds in hand
-        CardEffect::Cure { .. } => player.hand.iter().any(|c| c.as_str() == CARD_WOUND),
+        // Cure: something to heal, or something already healed this turn
+        CardEffect::Cure { .. } => {
+            player.hand.iter().any(|c| c.as_str() == CARD_WOUND)
+                || player.units.iter().any(|u| u.wounded)
+                || player.wounds_healed_from_hand_this_turn > 0
+                || !player.units_healed_this_turn.is_empty()
+        }
 
         // Disease: only in combat (sets armor for blocked enemies)
         CardEffect::Disease => state.combat.is_some(),
@@ -211,12 +216,10 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         // === Spell effects (new) ===
         CardEffect::ManaMeltdown { powered } => {
             if *powered {
-                // Solo Mana Radiance: need at least 1 crystal
-                let c = &player.crystals;
-                c.red > 0 || c.blue > 0 || c.green > 0 || c.white > 0
+                true
             } else {
-                // Solo Mana Meltdown basic: skip (no opponents)
-                false
+                // Mana Meltdown only affects other players
+                state.players.len() > 1
             }
         }
         CardEffect::MindRead { .. } => {
@@ -273,7 +276,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
             )
         }
         CardEffect::CircletOfProficiencyPowered => true,
-        CardEffect::MysteriousBox => !state.offers.artifacts.is_empty(),
+        CardEffect::MysteriousBox => !state.decks.artifact_deck.is_empty(),
         CardEffect::DruidicStaffBasic => {
             // Need non-wound card in hand to discard
             !eligible_hand_card_indices(&player.hand, |card_id| {
@@ -494,8 +497,9 @@ pub(super) fn evaluate_condition(state: &GameState, player_idx: usize, condition
         EffectCondition::IsNightOrUnderground => crate::mana::is_night_mana_rules(state),
 
         EffectCondition::InInteraction => {
-            // Simplified: check if player is at a site (full check needs site properties)
-            crate::movement::player_site_type(state, player_idx).is_some()
+            state.players[player_idx]
+                .flags
+                .contains(PlayerFlags::IS_INTERACTING)
         }
 
         EffectCondition::AtFortifiedSite => {

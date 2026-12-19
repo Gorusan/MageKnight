@@ -179,10 +179,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 let unit_idx = eligible_unit_indices[choice_index];
                 let player = &mut state.players[player_idx];
                 if unit_idx < player.units.len() && player.units[unit_idx].heal_one_wound() {
-                    let iid = player.units[unit_idx].instance_id.clone();
-                    if !player.units_healed_this_turn.contains(&iid) {
-                        player.units_healed_this_turn.push(iid);
-                    }
+                    super::record_unit_healed(player, unit_idx);
                 }
             }
         }
@@ -305,10 +302,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 if unit_idx < player.units.len() {
                     player.units[unit_idx].state = UnitState::Ready;
                     if *heal && player.units[unit_idx].heal_one_wound() {
-                        let iid = player.units[unit_idx].instance_id.clone();
-                        if !player.units_healed_this_turn.contains(&iid) {
-                            player.units_healed_this_turn.push(iid);
-                        }
+                        super::record_unit_healed(player, unit_idx);
                     }
                 }
             }
@@ -528,7 +522,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
         ChoiceResolution::FreeRecruitTarget { eligible_unit_indices } => {
             if choice_index < eligible_unit_indices.len() {
                 let offer_idx = eligible_unit_indices[choice_index];
-                execute_free_recruit(state, player_idx, offer_idx, undo.as_deref_mut());
+                execute_free_recruit(state, player_idx, offer_idx);
                 resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
                 return Ok(());
             }
